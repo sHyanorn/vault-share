@@ -295,7 +295,8 @@ func TestDownloadTokensAreOneTime(t *testing.T) {
 }
 
 // The statement docs/OPERATIONS.md runs after a restore expires every share
-// of the backup, those burned or deleted since it was made included.
+// of the backup, those burned or deleted since it was made included, and
+// their download tokens.
 func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/OPERATIONS.md")
 	if err != nil {
@@ -324,6 +325,10 @@ func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
 	f := sample("burned")
 	f.CreatedAt, f.ExpiresAt = now.Add(-time.Hour), now.Add(24*time.Hour)
 	mustCreate(t, s, f, true)
+	hash := []byte("token-before-the-backup")
+	if _, granted, err := s.GrantDownload(ctx, f.ID, hash, now, now.Add(time.Hour)); err != nil || !granted {
+		t.Fatalf("grant: %v", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +362,9 @@ func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
 	}
 	if _, granted, err := s.GrantDownload(ctx, f.ID, []byte("token"), now, now.Add(time.Minute)); err != nil || granted {
 		t.Errorf("the burned file grants a download after the statement: %v", err)
+	}
+	if valid, err := s.DownloadTokenValid(ctx, f.ID, hash, now); err != nil || valid {
+		t.Errorf("a download token from before the backup is valid after the statement: %v", err)
 	}
 	purges, err := s.Purgeable(ctx, now)
 	if err != nil || len(purges) != 1 || purges[0].ID != f.ID {

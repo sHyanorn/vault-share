@@ -55,14 +55,14 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 ## Restore
 
-Restore into an empty data directory, with vaultd stopped, and restore all four items from the same backup. Then, before vaultd starts, expire every share in the restored database.
+Restore into an empty data directory, with vaultd stopped, and restore all four items from the same backup. Then, before vaultd starts, expire every share in the restored database and delete its download tokens.
 
 ```bash
 # stop vaultd, empty $DATA, then one of:
 tar -xzf vault-backup.tar.gz -C "$DATA"    # a stopped backup
 cp -a "$BACKUP/." "$DATA/"                 # a running backup
 # as the user vaultd runs as:
-sqlite3 "$DATA/vault.db" "UPDATE files SET expires_at = 0"
+sqlite3 "$DATA/vault.db" "UPDATE files SET expires_at = 0; DELETE FROM download_tokens"
 # start vaultd
 ```
 
@@ -72,8 +72,9 @@ Under Compose:
 docker compose stop vaultd    # on a new host: docker compose create vaultd
 docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup:ro" \
   busybox:1.36 sh -c 'find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data'
-docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" alpine:3.25 \
-  sh -c 'apk add --no-cache sqlite > /dev/null && sqlite3 /data/vault.db "UPDATE files SET expires_at = 0"'
+docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" \
+  alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
+  sh -c 'apk add --no-cache sqlite > /dev/null && sqlite3 /data/vault.db "UPDATE files SET expires_at = 0; DELETE FROM download_tokens"'
 docker compose start vaultd
 ```
 
