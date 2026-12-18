@@ -19,6 +19,7 @@
     "test:browsers": "playwright test -c playwright.vectors.config.ts"
   },
   "dependencies": {
+    "client-zip": "2.6.0",
     "hash-wasm": "4.12.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

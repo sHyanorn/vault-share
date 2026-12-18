@@ -68,3 +68,4 @@
 - [x] Stored keys the session does not open signed out (F73)
 - [x] Downloads cut off by the network resume with the same token (D014)
 - [x] Uploads stream from Chromium over HTTP/2 (D015)
+- [x] Several files shared as one zip (D041)

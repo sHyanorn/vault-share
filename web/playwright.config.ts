@@ -1,8 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // Chromium runs every test. Firefox and WebKit, which save every download
-// through a Blob, run the damaged-download tests when E2E_ENGINES names them.
+// through a Blob, run the damaged-download tests and the several-files test
+// when E2E_ENGINES names them.
 const engines = (process.env.E2E_ENGINES ?? 'chromium').split(/\s+/)
+const everyEngine = /damaged download|several files/
 
 // End-to-end tests drive a running stack, by default the Compose stack at
 // https://localhost. Its certificate comes from Caddy's local CA, which the
@@ -25,12 +27,12 @@ export default defineConfig({
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
-      grep: /damaged download/,
+      grep: everyEngine,
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
-      grep: /damaged download/,
+      grep: everyEngine,
     },
   ].filter((project) => engines.includes(project.name)),
 })

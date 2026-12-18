@@ -16,7 +16,9 @@ import {
   type ExpiresIn,
   type Progress as ShareProgress,
   type Share,
+  type Upload,
 } from '../share/share.ts'
+import { MAX_FILES, packFiles } from '../share/zip.ts'
 import { Button, Hero, Progress, Segmented, Stepper } from '../ui/controls.tsx'
 import { copyText, useCopy } from '../ui/copy.ts'
 import { describeError } from '../ui/errors.ts'
@@ -37,7 +39,8 @@ const expiryOptions: { value: ExpiresIn; label: string }[] = [
 ]
 
 export default function UploadPage() {
-  const [file, setFile] = useState<File | null>(null)
+  const [upload, setUpload] = useState<Upload | null>(null)
+  const [tooMany, setTooMany] = useState(false)
   const [expiresIn, setExpiresIn] = useState<ExpiresIn>(86400)
   const [maxDownloads, setMaxDownloads] = useState(1)
   const [password, setPassword] = useState<string | null>(null)
@@ -46,15 +49,21 @@ export default function UploadPage() {
   // An opened field left empty means no password.
   const shortPassword = Boolean(password) && passwordTooShort(password!)
 
+  /** Several files go up as one zip, shown here by its name and size. */
+  function choose(files: File[]) {
+    setTooMany(files.length > MAX_FILES)
+    if (files.length <= MAX_FILES) setUpload(packFiles(files))
+  }
+
   async function start() {
-    if (!file) return
+    if (!upload) return
     setPhase({
       kind: 'working',
       progress: { phase: 'encrypting', fraction: 0 },
     })
     try {
       const share = await uploadFile(
-        file,
+        upload,
         {
           expiresIn,
           maxDownloads,
@@ -71,7 +80,7 @@ export default function UploadPage() {
 
   /** Back to the form for another try, its options as they were. */
   function chooseAgain() {
-    setFile(null)
+    setUpload(null)
     setPhase({ kind: 'pick' })
   }
 
@@ -85,7 +94,7 @@ export default function UploadPage() {
     case 'working':
       return (
         <section key="working" className="card stack enter">
-          <FileRow file={file!} />
+          <FileRow file={upload!} />
           <Progress
             label={
               phase.progress.phase === 'encrypting' ? 'Encrypting' : 'Uploading'
@@ -136,10 +145,15 @@ export default function UploadPage() {
     default:
       return (
         <section key="pick" className="card stack enter">
-          {file ? (
-            <FileRow file={file} onChange={() => setFile(null)} />
+          {upload ? (
+            <FileRow file={upload} onChange={() => setUpload(null)} />
           ) : (
-            <DropZone onFile={setFile} />
+            <DropZone onFiles={choose} />
+          )}
+          {tooMany && (
+            <p className="fine" role="alert">
+              Choose at most {MAX_FILES.toLocaleString('en-US')} files.
+            </p>
           )}
           <div className="options">
             <Segmented
@@ -182,7 +196,7 @@ export default function UploadPage() {
               </span>
             </label>
           )}
-          <Button onClick={start} disabled={!file || shortPassword}>
+          <Button onClick={start} disabled={!upload || shortPassword}>
             Create link
           </Button>
         </section>
@@ -190,19 +204,19 @@ export default function UploadPage() {
   }
 }
 
-function DropZone({ onFile }: { onFile: (file: File) => void }) {
+function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
   const [active, setActive] = useState(false)
 
   function drop(event: DragEvent) {
     event.preventDefault()
     setActive(false)
-    const dropped = event.dataTransfer.files[0]
-    if (dropped) onFile(dropped)
+    const dropped = Array.from(event.dataTransfer.files)
+    if (dropped.length > 0) onFiles(dropped)
   }
 
   function pick(event: ChangeEvent<HTMLInputElement>) {
-    const picked = event.target.files?.[0]
-    if (picked) onFile(picked)
+    const picked = Array.from(event.target.files ?? [])
+    if (picked.length > 0) onFiles(picked)
   }
 
   return (
@@ -215,15 +229,15 @@ function DropZone({ onFile }: { onFile: (file: File) => void }) {
       onDragLeave={() => setActive(false)}
       onDrop={drop}
     >
-      <input type="file" onChange={pick} />
+      <input type="file" multiple onChange={pick} />
       <UploadIcon />
-      <strong>Choose a file</strong>
-      <span>or drop it here</span>
+      <strong>Choose files</strong>
+      <span>or drop them here</span>
     </label>
   )
 }
 
-function FileRow({ file, onChange }: { file: File; onChange?: () => void }) {
+function FileRow({ file, onChange }: { file: Upload; onChange?: () => void }) {
   return (
     <div className="file">
       <FileIcon />

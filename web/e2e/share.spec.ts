@@ -1,6 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
+import {
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Browser, type Page } from '@playwright/test'
@@ -210,6 +218,49 @@ test('a file can allow several downloads', async ({ page, context }) => {
   const late = await context.newPage()
   await late.goto(link)
   await expect(late.getByText(gone)).toBeVisible()
+})
+
+test('several files go up as one zip that unzip opens', async ({
+  page,
+  context,
+}) => {
+  const files = [
+    {
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      buffer: randomBytes(100_000),
+    },
+    { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: randomBytes(3_000) },
+  ]
+  await page.goto('/')
+  await page.setInputFiles('input[type=file]', files)
+  const name = 'report.pdf and 1 more.zip'
+  await expect(page.getByText(name)).toBeVisible()
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText('Your link is ready')).toBeVisible({
+    timeout: 60_000,
+  })
+  const link = await page.locator('.share-link code').first().textContent()
+
+  const recipient = await context.newPage()
+  await recipient.goto(link!)
+  await expect(recipient.getByRole('heading', { name })).toBeVisible()
+  const zip = await download(recipient)
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-'))
+  try {
+    await writeFile(join(dir, 'share.zip'), zip)
+    execFileSync('unzip', ['-q', 'share.zip', '-d', 'out'], { cwd: dir })
+    expect((await readdir(join(dir, 'out'))).sort()).toEqual([
+      'photo.jpg',
+      'report.pdf',
+    ])
+    for (const file of files) {
+      const unpacked = await readFile(join(dir, 'out', file.name))
+      expect(unpacked.equals(file.buffer), file.name).toBe(true)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('a password protects the link', async ({ page, context }) => {

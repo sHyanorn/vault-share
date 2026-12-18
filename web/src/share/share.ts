@@ -22,6 +22,14 @@ import type { Sink } from './save.ts'
 
 export type ExpiresIn = 3600 | 86400 | 604800
 
+/** What uploadFile shares: a File, or the zip of several (packFiles). */
+export interface Upload {
+  name: string
+  type: string
+  size: number
+  stream(): ReadableStream<Uint8Array>
+}
+
 export interface UploadOptions {
   expiresIn: ExpiresIn
   maxDownloads: number
@@ -60,7 +68,7 @@ export interface Share {
 }
 
 export async function uploadFile(
-  file: File,
+  file: Upload,
   options: UploadOptions,
   onProgress: (progress: Progress) => void,
 ): Promise<Share> {
