@@ -41,7 +41,7 @@ sequenceDiagram
 - **Accounts.** Argon2id turns the account password into a master key in the browser. The browser seals each file's share secret, link key and delete token under a random account key, and only the browser opens them. Sessions use an HttpOnly `__Host-` cookie with SameSite=Strict. Two-factor sign-in with TOTP is optional.
 - **Hardening.** A strict Content Security Policy, HSTS, `no-referrer`, COOP, COEP and CORP. Missing, expired and used-up files and wrong tokens all get the same 404. Each client has its own rate limits, storage quota and daily budget, and failed sign-ins are counted per client, per account and per known browser. Dependencies, CI actions and images are pinned by version or digest, except the browser that Playwright installs in CI.
 
-Go 1.27.4 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS. Ciphertext lives on local disk or in an S3-compatible bucket. The [specification](docs/SPEC.md) describes the scheme in full.
+Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS. Ciphertext lives on local disk or in an S3-compatible bucket. The [specification](docs/SPEC.md) describes the scheme in full.
 
 ## Run it
 

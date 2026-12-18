@@ -40,6 +40,7 @@
 - Decision: `go.mod` pins `go 1.27.3`, the current stable release
 - Rationale: Go 1.24 left support when Go 1.26 shipped and no longer receives security fixes; `GOTOOLCHAIN=auto` downloads the pinned version for any developer and CI reads it from `go.mod`
 - Update: raised to Go 1.27.4 for GO-2026-6859, which govulncheck reports as reachable.
+- Update: raised to Go 1.27.5 for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052, which govulncheck reports as reachable.
 
 ## D009 vaultd serves the web client, Caddy only terminates TLS
 - Date: 2026-11-05
