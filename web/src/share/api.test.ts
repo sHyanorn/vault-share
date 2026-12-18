@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decryptStream, deriveKeys, encryptStream } from '../crypto/index.ts'
 import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
@@ -116,8 +116,22 @@ async function encrypted(size: number) {
   return { keys, plaintext, ciphertext }
 }
 
+/** Settles promise, firing each timer it waits on at once. */
+async function withoutWaiting<T>(promise: Promise<T>): Promise<T> {
+  let settled = false
+  const settle = () => {
+    settled = true
+  }
+  promise.then(settle, settle)
+  while (!settled) await vi.advanceTimersByTimeAsync(1000)
+  return promise
+}
+
 describe('downloadContent after a network error', () => {
-  it('asks once for the rest, and the joined stream decrypts', async () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  it('asks for the rest, and the joined stream decrypts', async () => {
     const { keys, plaintext, ciphertext } = await encrypted(200_000)
     const half = Math.floor(ciphertext.length / 2)
     const fetchMock = vi
@@ -128,52 +142,79 @@ describe('downloadContent after a network error', () => {
       )
     vi.stubGlobal('fetch', fetchMock)
     const body = await downloadContent('x', 'tok')
-    expect(await collect(decryptStream(body, keys.fileKey))).toEqual(plaintext)
+    expect(
+      await withoutWaiting(collect(decryptStream(body, keys.fileKey))),
+    ).toEqual(plaintext)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(url).toBe('/api/v1/files/x/content?token=tok')
     expect(init.headers).toEqual({ Range: `bytes=${half}-` })
   })
 
-  it('sends the request once more when it fails before an answer', async () => {
+  it('resumes after every drop until every byte has arrived', async () => {
+    const bytes = randomBytes(1000)
+    const cuts = [0, 300, 500, 900]
+    const fetchMock = vi.fn()
+    for (const [i, from] of cuts.entries()) {
+      const rest = bytes.slice(from)
+      const to = cuts[i + 1]
+      fetchMock.mockResolvedValueOnce(
+        new Response(to === undefined ? rest : cutBody(rest, to - from), {
+          status: from === 0 ? 200 : 206,
+        }),
+      )
+    }
+    vi.stubGlobal('fetch', fetchMock)
+    const body = await downloadContent('x', 'tok')
+    expect(await withoutWaiting(collect(body))).toEqual(bytes)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(
+      fetchMock.mock.calls
+        .slice(1)
+        .map(([, init]) => (init as RequestInit).headers),
+    ).toEqual(cuts.slice(1).map((from) => ({ Range: `bytes=${from}-` })))
+  })
+
+  it('waits longer after each failure that brought no byte', async () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('network error'))
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(
+        respond(503, { error: { code: 'unavailable', message: '' } }),
+      )
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])))
     vi.stubGlobal('fetch', fetchMock)
-    const body = await downloadContent('x', 'tok')
-    expect(await collect(body)).toEqual(new Uint8Array([1, 2, 3]))
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const body = downloadContent('x', 'tok')
+    for (const wait of [1000, 2000, 4000]) {
+      const calls = fetchMock.mock.calls.length
+      await vi.advanceTimersByTimeAsync(wait - 1)
+      expect(fetchMock).toHaveBeenCalledTimes(calls)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock).toHaveBeenCalledTimes(calls + 1)
+    }
+    expect(await collect(await body)).toEqual(new Uint8Array([1, 2, 3]))
   })
 
-  it('gives up after a second network error or a refusal', async () => {
+  it('stops at once on an answer that cannot change', async () => {
     const bytes = randomBytes(1000)
-    vi.stubGlobal(
-      'fetch',
-      vi
+    for (const status of [404, 416]) {
+      const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
         .mockResolvedValueOnce(
           new Response(cutBody(bytes.slice(400), 300), { status: 206 }),
-        ),
-    )
-    await expect(
-      collect(await downloadContent('x', 'tok')),
-    ).rejects.toBeInstanceOf(TypeError)
-    expect(fetch).toHaveBeenCalledTimes(2)
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
+        )
         .mockResolvedValueOnce(
-          respond(404, { error: { code: 'not_found', message: 'not found' } }),
-        ),
-    )
-    await expect(
-      collect(await downloadContent('x', 'tok')),
-    ).rejects.toMatchObject({ status: 404 })
-    expect(fetch).toHaveBeenCalledTimes(2)
+          respond(status, { error: { code: 'refused', message: '' } }),
+        )
+      vi.stubGlobal('fetch', fetchMock)
+      const body = await downloadContent('x', 'tok')
+      await expect(withoutWaiting(collect(body))).rejects.toMatchObject({
+        status,
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    }
   })
 })
 

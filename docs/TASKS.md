@@ -70,3 +70,4 @@
 - [x] Uploads stream from Chromium over HTTP/2 (D015)
 - [x] Several files shared as one zip (D041)
 - [x] Slow transfers cut off only when they stall or run 3 hours (D014)
+- [x] Cut downloads resume until their token is refused (D014)

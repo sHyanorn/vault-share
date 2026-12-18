@@ -141,38 +141,62 @@ export function requestDownload(
 /**
  * Streams the ciphertext. The token stays valid until a transfer has sent the
  * whole content (D014), so after a network error, of the request or of the
- * body, the stream asks once more for the bytes it has not delivered.
+ * body, or a 429 or 5xx answer, the stream asks again for the bytes it has
+ * not delivered. It waits a second, then twice as long after each failure
+ * that brought no byte, up to 30 seconds, and stops at any other answer, such
+ * as the 404 of a token that has expired.
  */
 export async function downloadContent(
   id: string,
   token: string,
 ): Promise<ReadableStream<Uint8Array>> {
   let received = 0
-  let retried = false
-  const retry = async (error: unknown) => {
-    if (retried || !(error instanceof TypeError)) throw error
-    retried = true
-    return (await fetchContent(id, token, received)).getReader()
+  let failures = 0
+  const reopen = async (error: unknown) => {
+    for (;;) {
+      if (!mayPass(error)) throw error
+      const wait = Math.min(1000 * 2 ** failures++, 30_000)
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      try {
+        return (await fetchContent(id, token, received)).getReader()
+      } catch (next) {
+        error = next
+      }
+    }
   }
   let reader = await fetchContent(id, token, 0).then(
     (body) => body.getReader(),
-    retry,
+    reopen,
   )
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const next = await reader.read().catch(async (error: unknown) => {
-        reader = await retry(error)
-        return reader.read()
-      })
+      let next: ReadableStreamReadResult<Uint8Array>
+      for (;;) {
+        try {
+          next = await reader.read()
+          break
+        } catch (error) {
+          reader = await reopen(error)
+        }
+      }
       if (next.done) {
         controller.close()
         return
       }
       received += next.value.length
+      failures = 0
       controller.enqueue(next.value)
     },
     cancel: (reason) => reader.cancel(reason),
   })
+}
+
+/** Whether a request for the content that failed with error may pass later. */
+function mayPass(error: unknown): boolean {
+  if (error instanceof TypeError) return true
+  return (
+    error instanceof ApiError && (error.status === 429 || error.status >= 500)
+  )
 }
 
 /** Fetches the ciphertext from byte from on. */
