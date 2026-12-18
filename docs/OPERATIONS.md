@@ -55,12 +55,14 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 ## Restore
 
-Restore into an empty data directory, with vaultd stopped, and restore all four items from the same backup.
+Restore into an empty data directory, with vaultd stopped, and restore all four items from the same backup. Then, before vaultd starts, expire every share in the restored database.
 
 ```bash
 # stop vaultd, empty $DATA, then one of:
 tar -xzf vault-backup.tar.gz -C "$DATA"    # a stopped backup
 cp -a "$BACKUP/." "$DATA/"                 # a running backup
+# as the user vaultd runs as:
+sqlite3 "$DATA/vault.db" "UPDATE files SET expires_at = 0"
 # start vaultd
 ```
 
@@ -70,6 +72,8 @@ Under Compose:
 docker compose stop vaultd    # on a new host: docker compose create vaultd
 docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup:ro" \
   busybox:1.36 sh -c 'find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data'
+docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" alpine:3.25 \
+  sh -c 'apk add --no-cache sqlite > /dev/null && sqlite3 /data/vault.db "UPDATE files SET expires_at = 0"'
 docker compose start vaultd
 ```
 
@@ -77,9 +81,8 @@ The files must stay readable only by the user vaultd runs as (uid 65532 in the i
 
 A restore takes the instance back to the moment of the backup:
 
-- A file that was burned or deleted since, and has not expired, is served again if its content is still in the storage. Download counts go back to their old values. If this matters, restore the content from the same backup as the database instead of keeping the newer storage.
+- The database cannot tell which of its shares were burned or deleted since the backup. Without the update, each of them whose content is still stored is served again, with the download count it had then. With it, every link shared before the restore stops working, and cleanup removes the files.
 - A file uploaded since the backup has no record. Its content is deleted as leftover from an hour after the start, at most 100 objects an hour, and each sweep that finds more logs a warning.
-- A record whose content is missing fails on download and goes when it expires.
 - Sessions and accounts are those of the backup.
 
 ## Startup refusals

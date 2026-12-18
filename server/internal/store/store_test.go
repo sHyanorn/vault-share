@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -289,6 +291,76 @@ func TestDownloadTokensAreOneTime(t *testing.T) {
 	}
 	if ok, _ := s.DownloadTokenValid(ctx, "file-a", hash, t0); ok {
 		t.Error("a used token is still valid")
+	}
+}
+
+// The statement docs/OPERATIONS.md runs after a restore expires every share
+// of the backup, those burned or deleted since it was made included.
+func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
+	doc, err := os.ReadFile("../../../docs/OPERATIONS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`"(UPDATE files [^"]*)"`).FindAllSubmatch(doc, -1)
+	if len(found) == 0 {
+		t.Fatal("docs/OPERATIONS.md has no UPDATE statement for a restore")
+	}
+	statement := string(found[0][1])
+	for _, other := range found[1:] {
+		if string(other[1]) != statement {
+			t.Errorf("the manual runs %q and %q", statement, other[1])
+		}
+	}
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, backup := filepath.Join(dir, "vault.db"), filepath.Join(dir, "backup.db")
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The statement runs on the wall clock, and so do these times.
+	now := time.Now()
+	f := sample("burned")
+	f.CreatedAt, f.ExpiresAt = now.Add(-time.Hour), now.Add(24*time.Hour)
+	mustCreate(t, s, f, true)
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFile(ctx, f.ID); err != nil { // burned after the backup
+		t.Fatal(err)
+	}
+	s.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(backup, path); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if restored, err := s.GetFile(ctx, f.ID); err != nil || !restored.Live(now) {
+		t.Fatalf("the restore did not bring the burned file back: %v", err)
+	}
+
+	if _, err := s.db.ExecContext(ctx, statement); err != nil {
+		t.Fatalf("%s: %v", statement, err)
+	}
+	now = time.Now()
+	if restored, err := s.GetFile(ctx, f.ID); err != nil || restored.Live(now) {
+		t.Errorf("the burned file is live after the statement: %v", err)
+	}
+	if _, granted, err := s.GrantDownload(ctx, f.ID, []byte("token"), now, now.Add(time.Minute)); err != nil || granted {
+		t.Errorf("the burned file grants a download after the statement: %v", err)
+	}
+	purges, err := s.Purgeable(ctx, now)
+	if err != nil || len(purges) != 1 || purges[0].ID != f.ID {
+		t.Errorf("Purgeable = %v, %v; want the burned file", purges, err)
 	}
 }
 
