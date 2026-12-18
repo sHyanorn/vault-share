@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { decryptStream, deriveKeys, encryptStream } from '../crypto/index.ts'
 import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
-import { createFile, deleteFile, downloadContent, getMeta } from './api.ts'
+import {
+  createFile,
+  deleteFile,
+  downloadContent,
+  getMeta,
+  streamContent,
+} from './api.ts'
 
 function respond(status: number, body: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -167,5 +173,79 @@ describe('downloadContent after a network error', () => {
       collect(await downloadContent('x', 'tok')),
     ).rejects.toMatchObject({ status: 404 })
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('streamContent', () => {
+  it('sends the stream with the owner token and counts what the request takes', async () => {
+    const bytes = randomBytes(200_000)
+    let sent = new Uint8Array()
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      sent = await collect(init.body as ReadableStream<Uint8Array>)
+      return new Response(null, { status: 204 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const fractions: number[] = []
+    const streamed = await streamContent(
+      'x',
+      streamOf(bytes, 65_536),
+      bytes.length,
+      'owner',
+      (fraction) => fractions.push(fraction),
+    )
+    expect(streamed).toBe(true)
+    expect(sent).toEqual(bytes)
+    expect(fractions).toHaveLength(4)
+    expect(fractions.at(-1)).toBe(1)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/v1/files/x/content')
+    expect(init).toMatchObject({
+      method: 'PUT',
+      headers: { Authorization: 'Bearer owner' },
+      duplex: 'half',
+    })
+  })
+
+  it('resolves to false when refused before taking a byte', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('h2')))
+    const fractions: number[] = []
+    const streamed = await streamContent(
+      'x',
+      streamOf(randomBytes(1000)),
+      1000,
+      'owner',
+      (fraction) => fractions.push(fraction),
+    )
+    expect(streamed).toBe(false)
+    expect(fractions).toEqual([])
+  })
+
+  // The server may hold part of the content by then: no silent second try.
+  it('fails as a network error once the request has taken bytes', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        await (init.body as ReadableStream<Uint8Array>).getReader().read()
+        throw new TypeError('network error')
+      }),
+    )
+    await expect(
+      streamContent('x', streamOf(randomBytes(1000)), 1000, 'owner', () => {}),
+    ).rejects.toMatchObject({ status: 0, code: 'network' })
+  })
+
+  it('turns a refusal into an ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        await collect(init.body as ReadableStream<Uint8Array>)
+        return respond(400, {
+          error: { code: 'invalid_request', message: 'size' },
+        })
+      }),
+    )
+    await expect(
+      streamContent('x', streamOf(randomBytes(1000)), 1000, 'owner', () => {}),
+    ).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
   })
 })

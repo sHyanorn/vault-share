@@ -74,7 +74,7 @@ Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open
 - **Accounts link files.** The server knows which files an account keeps and when they were shared, though not what they are. A captured account password opens all of them. There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working.
 - **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
-- **Large files outside Chromium.** Chromium-based browsers write the decrypted file straight to disk. Other browsers hold it in browser storage until the download is complete.
+- **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2 and write the decrypted file straight to disk. Other browsers hold the encrypted file in browser storage until the upload is complete, and the decrypted file until the download is complete.
 - **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts. Nothing is backed up automatically.
 - **CI's browser is not pinned.** Its build follows the pinned Playwright release, and its system packages come from the runner.
 
