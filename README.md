@@ -83,6 +83,6 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Docs and licence
 
-[Specification](docs/SPEC.md) · [Design decisions](docs/DECISIONS.md) · [Operations](docs/OPERATIONS.md) · [Threat model](docs/security/THREAT_MODEL.md) · [Security test report](docs/security/TEST_REPORT.md) · [Verifying the client](docs/VERIFYING.md)
+[Specification](docs/SPEC.md) · [Design decisions](docs/DECISIONS.md) · [Operations](docs/OPERATIONS.md) · [Threat model](docs/security/THREAT_MODEL.md) · [Security test report](docs/security/TEST_REPORT.md) · [Verifying the client](docs/VERIFYING.md) · [Changelog](CHANGELOG.md)
 
 MIT licence.

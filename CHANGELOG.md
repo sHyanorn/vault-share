@@ -1,0 +1,68 @@
+# Changelog
+
+Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
+
+## [1.1.0] - DATE
+
+Downloads that the network cuts off resume, Chromium streams uploads, several files go as one zip, and a slow transfer is cut off only when it stalls. Breaking changes: none. The configuration, the stored schema, the share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working.
+
+### Web client
+
+- A download that the network cuts off resumes with the same token from the first byte it lacks, and keeps trying until the server refuses the token: after a network error, a 429 or a 5xx it waits a second, then twice as long after each attempt that brought no byte, up to 30 seconds (3d2ad13, ee815ff; D014).
+- Chromium streams the encrypted upload over HTTP/2, so its memory no longer grows with the file. Firefox, Safari and a stream refused over HTTP/1.1 send a Blob as before (0b5633f, 1abd8f4; D015).
+- The upload page takes several files, from the picker or a drop. Two or more go up as one zip, packed in the browser without compression and named after the first file, as in "report.pdf and 2 more.zip", at most 65,535 files to a share. The recipient's page is unchanged (cb2e9f7; D041).
+- An upload cut off by a server limit says which one: no data for a minute, 3 hours in all, or the share's expiry. It used to say only "Something went wrong" (e669800).
+- The client is built with Vite 8.4.4, for GHSA-p4f5-76q4-ffq7, and packs zips with client-zip 2.6.0, its one new dependency (4e4f647, cb2e9f7).
+
+### Server
+
+- A download token is spent once a transfer has sent the content, instead of before the first byte, so a one-download link cut off by the network is no longer lost. Until then `GET /api/v1/files/{id}/content` with `Range: bytes=N-` resumes the transfer with a 206, any other range answers 416 `invalid_range`, and a new request with the token ends the transfer still running and takes over (2b47797, f531cb7, bbae27a; D014).
+- A download token is valid for 5 minutes plus 3 hours, up from 5 minutes (2b47797, 8758bd7; D014).
+- A transfer is cut off once a minute passes without a whole 64 KiB record moving, or once it has run 3 hours, enough for 1 GiB at 1 Mbit/s. It used to be cut off at a deadline from its size, which needed an average of 512 KiB/s. An upload also ends when its share expires, and an upload cut off answers 400 with `stalled`, `time_limit` or `expired` (8758bd7, 75e92ec; D014).
+- One client, an IPv4 address or an IPv6 /64, may have 20 uploads and 75 downloads in progress. One more answers 429 `rate_limited`. Both numbers are fixed in the code (75e92ec; D014).
+- Go 1.27.5, for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052, which govulncheck reports as reachable (4e4f647; D008).
+
+### Operators
+
+- No new setting and no schema change. An upgrade in place keeps the database, the stored files and every link shared.
+- A restore now ends, before vaultd starts, with one sqlite3 statement that expires every share and deletes the download tokens; docs/OPERATIONS.md gives it for a plain host and under Compose. Without it the restored database serves shares burned or deleted since the backup, and tokens granted before the backup fetch their files again. With it, every link shared before the restore stops working (868409f, 43fa123).
+- Threat model: a client that moves 64 KiB a minute holds a connection for up to 3 hours. A download cut off and not resumed leaves the file in storage, and its token able to fetch the ciphertext, until the token expires, so ciphertext can go out for up to 6 hours 5 minutes after its token was issued (2b47797, 8758bd7, dbc6025; D014).
+
+### Client manifest
+
+The release carries a new client-manifest.json and its attestation, as described in docs/VERIFYING.md. The client's files changed, so a deployment of v1.0.1 does not match it.
+
+### Remaining
+
+A connection that breaks in the last few MiB of a download can spend its token while the recipient does not hold the whole file (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
+
+## [1.0.1] - 2026-11-22
+
+Fixes in the web client. The API, the share format and the stored schema are unchanged, and so is every byte the crypto code produces.
+
+### Web client
+
+- A sign-out that the server did not confirm is no longer shown as finished. The page keeps it pending, sends it again at every page load and says so until the server confirms it (e3c3b39; F71).
+- A session check that fails at page load is no longer shown as a sign-out. The page says that the session could not be checked and offers to check again or to sign out (5c7a6d9; F72).
+- A stored account key that the session does not open now starts a sign-out instead of only being dropped (bcf0295; F73).
+- Only a 204 confirms a sign-out, and the buttons in the notices have more contrast (20d6577, 172fcb1).
+
+### Server
+
+No change to the API or the stored data. Two error messages read differently, one for a key file of the wrong length and one in webcheck, and the user queries no longer read an unused column (9f7378e, f1392fa).
+
+### Client manifest
+
+The release carries a new client-manifest.json and its attestation, as described in docs/VERIFYING.md. The client's files changed, so a deployment of v1.0.0 does not match it.
+
+### Remaining
+
+After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus. The browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
+
+## [1.0.0] - 2026-11-14
+
+First release.
+
+[1.1.0]: https://github.com/sHyanorn/vault-share/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/sHyanorn/vault-share/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/sHyanorn/vault-share/releases/tag/v1.0.0
