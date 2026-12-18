@@ -76,7 +76,7 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       # A fresh vaultd of its own, so the tests have the client's whole budget.
-      - name: Damaged downloads and several files against a local vaultd
+      - name: Damaged and streamed downloads and several files against a local vaultd
         run: |
           npm run build
           (cd ../server && go build -o "$RUNNER_TEMP/vaultd" ./cmd/vaultd)
@@ -84,7 +84,7 @@ jobs:
           VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
             VAULT_DATA_DIR="$RUNNER_TEMP/data" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" &
           curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
-          E2E_BASE_URL=http://localhost:8080 E2E_ENGINES="${{ matrix.browsers }}" npx playwright test -g 'damaged download|several files'
+          E2E_BASE_URL=http://localhost:8080 E2E_ENGINES="${{ matrix.browsers }}" npx playwright test -g 'damaged download|streamed download|several files'
   # The Python implementation in crosscheck/ and the client each open what
   # the other makes, with new keys on every run.
   crosscheck:
@@ -242,12 +242,12 @@ jobs:
           test "$code" -eq 1
           grep -qx '1 difference(s) from the manifest' changed.txt
           grep -q "^changed  /$script " changed.txt
-      # The damaged-download tests run in the browsers job against a vaultd
-      # of their own: here their downloads would spend the client budget the
-      # browser and black-box checks below need.
+      # The damaged-download and streamed-download tests run in the browsers
+      # job against a vaultd of their own: here their downloads would spend
+      # the client budget the browser and black-box checks below need.
       - name: End-to-end tests
         working-directory: web
-        run: npm run e2e -- --grep-invert 'damaged download'
+        run: npm run e2e -- --grep-invert 'damaged download|streamed download'
       - name: Browser security checks
         run: NODE_PATH="$PWD/web/node_modules" node scripts/browser_checks.cjs https://localhost
       # Last: its rate-limit check spends the client's create budget.
@@ -279,7 +279,7 @@ jobs:
           # IPv6 addresses tentative for a moment after the containers start.
           ip -6 address show tentative
           timeout 30 sh -c 'while [ -n "$(ip -6 address show tentative)" ]; do sleep 0.2; done'
-          (cd web && npm run e2e -- --grep-invert 'damaged download')
+          (cd web && npm run e2e -- --grep-invert 'damaged download|streamed download')
           # Every test share ends burned or deleted, so the bucket must be
           # empty, and through those deletes: the orphan sweep found nothing.
           curl --silent --show-error --fail --aws-sigv4 aws:amz:us-east-1:s3 \

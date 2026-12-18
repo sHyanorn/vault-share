@@ -75,7 +75,7 @@ Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open
 - **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.
-- **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2 and write the decrypted file straight to disk. Other browsers hold the encrypted file in browser storage until the upload is complete, and the decrypted file until the download is complete.
+- **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2; other browsers hold it in browser storage until the upload is complete. Downloads go to disk as they are decrypted, except in Firefox, which collects the decrypted file in a temporary file, or in memory in a private window, until the download is complete.
 - **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts. Nothing is backed up automatically.
 - **CI's browser is not pinned.** Its build follows the pinned Playwright release, and its system packages come from the runner.
 

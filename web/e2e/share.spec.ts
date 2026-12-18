@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import {
   mkdtemp,
   open,
@@ -11,10 +13,18 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { Transform } from 'node:stream'
+import {
+  expect,
+  test,
+  type Browser,
+  type Download,
+  type Page,
+} from '@playwright/test'
 
 // A headless browser cannot answer the save dialog, so downloads take the
-// Blob path that browsers without the File System Access API use.
+// path of browsers without the File System Access API: Chromium and WebKit
+// stream them to disk through the service worker, Firefox saves a Blob (D015).
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
     delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker
@@ -102,9 +112,9 @@ async function writeRandomFile(path: string, mib: number) {
   await file.close()
 }
 
-async function sha256(path: string) {
+async function sha256(stream: AsyncIterable<Buffer>) {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  for await (const chunk of stream) hash.update(chunk)
   return hash.digest('hex')
 }
 
@@ -159,7 +169,9 @@ test('an upload holds no whole copy of the file in memory', async ({
         visit.waitForEvent('download'),
         visit.getByRole('button', { name: 'Download' }).click(),
       ])
-      expect(await sha256(await file.path())).toBe(await sha256(path))
+      expect(await sha256(createReadStream(await file.path()))).toBe(
+        await sha256(createReadStream(path)),
+      )
       await file.delete()
       await visit.close()
     }
@@ -171,6 +183,178 @@ test('an upload holds no whole copy of the file in memory', async ({
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+/** An HTTP proxy that passes each response at mibPerSecond. */
+async function slowProxy(mibPerSecond: number) {
+  const proxy = createServer((req, res) => {
+    const upstream = request(
+      req.url!,
+      { method: req.method, headers: req.headers },
+      (response) => {
+        res.writeHead(response.statusCode!, response.headers)
+        const start = Date.now()
+        let sent = 0
+        const paced = new Transform({
+          transform(chunk: Buffer, _, done) {
+            sent += chunk.length
+            const due = start + (sent / mibPerSecond / 1048576) * 1000
+            setTimeout(() => done(null, chunk), due - Date.now())
+          },
+        })
+        response.pipe(paced).pipe(res)
+      },
+    )
+    req.pipe(upstream)
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  return proxy
+}
+
+/**
+ * The peak resident memory of each kind of process from pid down, in MiB:
+ * Chromium's by their --type, WebKit's by their name.
+ */
+async function peakMemoryUnder(pid: number) {
+  const parents = new Map<number, number>()
+  for (const entry of await readdir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue
+    const stat = await readFile(`/proc/${entry}/stat`, 'utf8').catch(() => '')
+    // The parent follows the name, which may hold spaces, and the state.
+    parents.set(
+      Number(entry),
+      Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]),
+    )
+  }
+  const peaks: Record<string, number> = {}
+  for (const child of parents.keys()) {
+    let ancestor = child
+    while (ancestor && ancestor !== pid) ancestor = parents.get(ancestor)!
+    if (ancestor !== pid) continue
+    const status = await readFile(`/proc/${child}/status`, 'utf8').catch(
+      () => '',
+    )
+    const hwm = /^VmHWM:\s+(\d+) kB$/m.exec(status)
+    if (!hwm) continue
+    // Chromium rewrites its processes' command lines with spaces.
+    const args = (await readFile(`/proc/${child}/cmdline`, 'utf8')).split(
+      /[\0 ]/,
+    )
+    const type =
+      args.find((arg) => arg.startsWith('--utility-sub-type=')) ??
+      args.find((arg) => arg.startsWith('--type=')) ??
+      /^Name:\s+(.*)$/m.exec(status)![1]!
+    const mib = Math.round(Number(hwm[1]) / 1024)
+    peaks[type] = Math.max(peaks[type] ?? 0, mib)
+  }
+  return peaks
+}
+
+// Chromium and WebKit stream a download to disk through the service worker,
+// so no process holds the decrypted file whole: a file eight times larger
+// raises no process's peak memory by 64 MiB. Each download runs in a browser
+// of its own. Firefox saves a Blob, which it keeps in a temporary file
+// outside private windows (D015).
+test('a streamed download holds no whole copy of the file in memory', async ({
+  playwright,
+  browserName,
+  baseURL,
+  launchOptions,
+}) => {
+  test.skip(process.platform !== 'linux', 'peak memory comes from /proc')
+  test.skip(browserName === 'firefox', 'Firefox saves a Blob (D015)')
+  test.setTimeout(900_000)
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-'))
+  try {
+    const uploader = await playwright.chromium.launch()
+    const shares = []
+    for (const mib of [64, 512]) {
+      const path = join(dir, `${mib}.bin`)
+      await writeRandomFile(path, mib)
+      const page = await uploader.newPage({ baseURL, ignoreHTTPSErrors: true })
+      await page.goto('/')
+      await page.setInputFiles('input[type=file]', path)
+      await page.getByRole('button', { name: 'Create link' }).click()
+      await expect(page.getByText('Your link is ready')).toBeVisible({
+        timeout: 300_000,
+      })
+      const link = await page.locator('.share-link code').first().textContent()
+      shares.push({ mib, path, link: link! })
+      await page.close()
+    }
+    await uploader.close()
+    // WebKit takes a service worker's download as fast as the page supplies
+    // it and holds in memory what it has not yet written to disk (WebKit bug
+    // 327657). Over a network slower than its writes nothing piles up, so
+    // WebKit downloads through a proxy that passes 8 MiB a second.
+    const proxy = browserName === 'webkit' ? await slowProxy(8) : undefined
+    const downloads = []
+    for (const { mib, path, link } of shares) {
+      const server = await playwright[browserName].launchServer({
+        ...launchOptions,
+        ...(proxy && {
+          proxy: {
+            server: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
+          },
+        }),
+      })
+      const browser = await playwright[browserName].connect(server.wsEndpoint())
+      const page = await browser.newPage({ ignoreHTTPSErrors: true })
+      await page.addInitScript(() => {
+        delete (globalThis as { showSaveFilePicker?: unknown })
+          .showSaveFilePicker
+      })
+      await page.goto(link)
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: 'Download' }).click(),
+      ])
+      expect(new URL(file.url()).pathname).toMatch(/^\/dl\//)
+      expect(await sha256(await file.createReadStream())).toBe(
+        await sha256(createReadStream(path)),
+      )
+      downloads.push({
+        mib,
+        peaks: await peakMemoryUnder(server.process().pid!),
+      })
+      await browser.close()
+      await server.close()
+    }
+    proxy?.close()
+    const [small, large] = downloads
+    for (const { mib, peaks } of downloads)
+      console.log(`peak MiB, ${mib} MiB download: ${JSON.stringify(peaks)}`)
+    for (const [type, peak] of Object.entries(large!.peaks))
+      expect(peak - (small!.peaks[type] ?? 0), type).toBeLessThan(64)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a streamed download falls back to a Blob without a service worker', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const content = randomBytes(200_000)
+  const { link } = await share(page, 'photos.zip', content)
+  const context = await browser.newContext({
+    baseURL,
+    ignoreHTTPSErrors: true,
+    serviceWorkers: 'block',
+  })
+  await context.addInitScript(() => {
+    delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker
+  })
+  const recipient = await context.newPage()
+  await recipient.goto(link)
+  const [file] = await Promise.all([
+    recipient.waitForEvent('download'),
+    recipient.getByRole('button', { name: 'Download' }).click(),
+  ])
+  expect(file.url()).toMatch(/^blob:/)
+  expect((await readFile(await file.path())).equals(content)).toBe(true)
+  await context.close()
 })
 
 test('without streamed request bodies an upload goes up whole', async ({
@@ -382,20 +566,75 @@ async function expectDiscarded(page: Page) {
   ).toBeVisible()
 }
 
-test('a damaged download is never offered as a file', async ({
+/**
+ * Holds back the ciphertext of the next download in page until letThrough
+ * passes on its first bytes; the rest never arrives.
+ */
+async function holdContent(page: Page) {
+  await page.evaluate(() => {
+    let allow!: (bytes: number) => void
+    const allowed = new Promise<number>((resolve) => (allow = resolve))
+    const native = globalThis.fetch
+    Object.assign(globalThis, { letThrough: allow })
+    globalThis.fetch = async (input, init) => {
+      const response = await native(input, init)
+      if (!String(input).includes('/content?')) return response
+      const reader = response.body!.getReader()
+      let sent = 0
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const limit = await allowed
+          if (sent >= limit) return new Promise<void>(() => {})
+          const { done, value } = await reader.read()
+          if (done) return controller.close()
+          controller.enqueue(value.subarray(0, limit - sent))
+          sent += value.length
+        },
+      })
+      return new Response(body, response)
+    }
+  })
+}
+
+function letThrough(page: Page, bytes = Infinity) {
+  return page.evaluate(
+    (bytes) =>
+      (globalThis as unknown as { letThrough(bytes: number): void }).letThrough(
+        bytes,
+      ),
+    bytes,
+  )
+}
+
+/**
+ * Downloads a damaged file. Firefox, which saves a Blob, offers no download.
+ * In Chromium and WebKit the service worker's download starts, then the
+ * damaged content arrives and the download fails.
+ */
+async function downloadDamaged(page: Page, browserName: string, name: string) {
+  await holdContent(page)
+  const downloads: Download[] = []
+  page.on('download', (download) => downloads.push(download))
+  await page.getByRole('button', { name: 'Download' }).click()
+  if (browserName !== 'firefox')
+    await expect.poll(() => downloads.length, name).toBe(1)
+  await letThrough(page)
+  await expectDiscarded(page)
+  if (browserName === 'firefox') expect(downloads, name).toHaveLength(0)
+  else expect(await downloads[0]!.failure(), name).not.toBeNull()
+}
+
+test('a damaged download is never saved whole', async ({
   page,
   context,
+  browserName,
 }) => {
   const content = randomBytes(200_000)
   const { link } = await share(page, 'photos.zip', content, { downloads: 4 })
   for (const [name, damage] of damages) {
     const visit = await context.newPage()
-    let offered = 0
-    visit.on('download', () => offered++)
     await openDamaged(visit, link, damage)
-    await visit.getByRole('button', { name: 'Download' }).click()
-    await expectDiscarded(visit)
-    expect(offered, name).toBe(0)
+    await downloadDamaged(visit, browserName, name)
     await visit.close()
   }
   // The same route without damage delivers the file, so the failures above
@@ -467,20 +706,66 @@ test('a damaged download written to disk is aborted, never committed', async ({
 test('a damaged download that used up the link says so, with no retry', async ({
   page,
   context,
+  browserName,
 }) => {
   // One download, the default: spending it on a damaged file must still
   // report the damage, and not offer a retry the server would refuse.
   const content = randomBytes(200_000)
   const { link } = await share(page, 'photos.zip', content)
   const visit = await context.newPage()
-  let offered = 0
-  visit.on('download', () => offered++)
-  await openDamaged(visit, link, damages[2]![1])
-  await visit.getByRole('button', { name: 'Download' }).click()
-  await expectDiscarded(visit)
+  const [name, damage] = damages[2]!
+  await openDamaged(visit, link, damage)
+  await downloadDamaged(visit, browserName, name)
   await expect(visit.getByText('No downloads are left')).toBeVisible()
   await expect(visit.getByRole('button', { name: 'Try again' })).toHaveCount(0)
-  expect(offered).toBe(0)
+})
+
+// The content stops after its third record, so the download is in progress
+// when the page goes away.
+test('a streamed download fails when its page closes', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName === 'firefox', 'Firefox saves a Blob (D015)')
+  const { link } = await share(page, 'notes.bin', randomBytes(1 << 20))
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await holdContent(visit)
+  const [download] = await Promise.all([
+    visit.waitForEvent('download'),
+    visit.getByRole('button', { name: 'Download' }).click(),
+  ])
+  await letThrough(visit, HEADER + 3 * RECORD)
+  await expect(visit.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+  await visit.close()
+  expect(await download.failure()).not.toBeNull()
+})
+
+test('a streamed download cancelled in the browser stops the page', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName === 'firefox', 'Firefox saves a Blob (D015)')
+  // A name the download's header must encode.
+  const name = "Notes (final) résumé's.bin"
+  const { link } = await share(page, name, randomBytes(1 << 20))
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await holdContent(visit)
+  const [download] = await Promise.all([
+    visit.waitForEvent('download'),
+    visit.getByRole('button', { name: 'Download' }).click(),
+  ])
+  expect(download.suggestedFilename()).toBe(name)
+  await letThrough(visit, HEADER + 3 * RECORD)
+  await download.cancel()
+  await expect(visit.getByText('The download was cancelled.')).toBeVisible()
+  expect(await download.failure()).not.toBeNull()
 })
 
 test('a link without its key is refused before anything is fetched', async ({

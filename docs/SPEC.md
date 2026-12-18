@@ -67,7 +67,7 @@ Two or more files are first packed into one zip, which these steps then treat as
 1. The browser reads `secret` from the URL fragment and derives the three keys
 2. It signs a random challenge from the server with `authKey` to prove possession of the link
 3. Once verification succeeds, the server takes one download from the count and issues a download token, in one transaction (D014). The token fetches the ciphertext, one transfer at a time, and is spent once a transfer has sent all of it; until then the browser resumes a transfer the network cut off with `Range: bytes=N-`
-4. The browser decrypts while downloading. Chromium-based browsers write straight to the file the user picks (File System Access API); other browsers collect the decrypted file in a Blob, which the browser holds until it is saved
+4. The browser decrypts while downloading. Chromium-based browsers write straight to the file the user picks (File System Access API); Firefox collects the decrypted file in a Blob, which it holds until it is saved; other browsers receive it through a service worker as a download that goes to disk as it is decrypted (D015)
 
 ### Parameters
 

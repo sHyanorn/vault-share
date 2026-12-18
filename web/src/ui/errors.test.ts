@@ -12,4 +12,13 @@ describe('describeError', () => {
     for (const [code, limit] of limits)
       expect(describeError(new ApiError(400, code!), 'upload')).toContain(limit)
   })
+
+  it('tells a download cancelled in the browser from a damaged one', () => {
+    expect(
+      describeError(new DOMException('cancelled', 'AbortError'), 'download'),
+    ).toBe('The download was cancelled.')
+    expect(describeError(new Error('bad record'), 'download')).toBe(
+      'The file could not be decrypted. The download was discarded.',
+    )
+  })
 })
