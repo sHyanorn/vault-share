@@ -91,7 +91,7 @@ Method: STRIDE. It is revised with every feature change.
 - Once a link leaks, anyone holding it can download the file; with a password the holder can still guess it offline at Argon2id cost per attempt
 - A copy of the database lets its holder fetch every live ciphertext and spend its download count through the API, without being able to decrypt (F20)
 - A power loss can roll back the newest download decrement and so grant one extra download (D005)
-- A download cut off before its end leaves the file in storage, and its token able to fetch the ciphertext again, until the token expires: 5 minutes plus the longest transfer of the file, 41 minutes for 1 GiB (D014)
+- A download cut off before its end leaves the file in storage, and its token able to fetch the ciphertext again, until the token expires: 5 minutes plus the longest transfer of the file, 41 minutes for 1 GiB. A transfer started just before then runs for up to one more longest transfer, so ciphertext of a 1 GiB file can go out for up to 77 minutes after its token was issued (D014)
 - Rate limits and lockouts count one IPv4 address or one IPv6 /64 as one client; an attacker holding many of those is bounded only by the per-file download count and the total disk. Clients behind one address share their limits
 - The server is a single instance; its in-memory limiter state resets on restart
 - The S3 credentials in vaultd's environment can read and delete every object in the bucket, so the bucket must belong to vaultd alone; cleanup also deletes any object named like a file id that has no record
