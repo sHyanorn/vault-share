@@ -20,7 +20,7 @@ A zero-knowledge, end-to-end encrypted file sharing service: files are encrypted
 - Anonymous upload: choose a file, encrypt it in the browser, upload the ciphertext, get a share link
 - Share link format: `https://host/f/{fileId}#{key}`; the browser never sends the key after `#` to the server
 - Set an expiry time (1 hour, 1 day, 7 days) and a maximum download count (1 to 100)
-- Burn after reading: the ciphertext is deleted as soon as the download count is used up
+- Burn after reading: the ciphertext is deleted as soon as the last permitted download has gone out, or once its token expires if that download was cut off and not resumed
 - Optional password protection: the password derives a wrapping key in the browser, so the server never sees it either
 - Delete token: the uploader receives a delete link to remove the file early
 - File name and type are encrypted too; the server knows only the ciphertext size
@@ -64,7 +64,7 @@ Based on the public Firefox Send design. When implementing it, work through each
 
 1. The browser reads `secret` from the URL fragment and derives the three keys
 2. It signs a random challenge from the server with `authKey` to prove possession of the link
-3. Once verification succeeds, the server takes one download from the count and issues a one-time download token, in one transaction (D014); the token then fetches the ciphertext
+3. Once verification succeeds, the server takes one download from the count and issues a download token, in one transaction (D014). The token fetches the ciphertext, one transfer at a time, and is spent once a transfer has sent all of it; until then the browser resumes a transfer the network cut off with `Range: bytes=N-`
 4. The browser decrypts while downloading. Chromium-based browsers write straight to the file the user picks (File System Access API); other browsers collect the decrypted file in a Blob, which the browser holds until it is saved
 
 ### Parameters
@@ -160,8 +160,8 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | POST | `/api/v1/files` | Create an upload; returns the id and upload URL |
 | PUT | `/api/v1/files/{id}/content` | Stream the ciphertext upload |
 | GET | `/api/v1/files/{id}/meta` | Return the encrypted metadata and an auth challenge |
-| POST | `/api/v1/files/{id}/download` | Submit the challenge signature; returns a one-time download token |
-| GET | `/api/v1/files/{id}/content?token=` | Stream the ciphertext download |
+| POST | `/api/v1/files/{id}/download` | Submit the challenge signature; returns a download token |
+| GET | `/api/v1/files/{id}/content?token=` | Stream the ciphertext download; `Range: bytes=N-` resumes a transfer that was cut off (206) |
 | DELETE | `/api/v1/files/{id}` | Delete using the delete token |
 | POST | `/api/v1/account` | Sign up with a username, the browser's salt, the auth secret and the sealed account key; starts a session |
 | POST | `/api/v1/account/salt` | The salt to derive with; a username without an account gets a stable one of its own |

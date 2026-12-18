@@ -30,7 +30,7 @@ sequenceDiagram
     V-->>R: encrypted name, challenge
     R->>R: derive the keys, sign the challenge with the auth key
     R->>V: signature
-    V-->>R: one-time download token, one download spent
+    V-->>R: download token, one download spent
     R->>V: fetch the ciphertext
     R->>R: decrypt while downloading
 ```

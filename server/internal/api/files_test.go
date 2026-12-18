@@ -452,7 +452,7 @@ func TestDownloadTokenRules(t *testing.T) {
 		t.Errorf("token reused: %d", status)
 	}
 	dl, _ = e.token(sh)
-	e.advance(6 * time.Minute)
+	e.advance(downloadTokenTTL + transferTime(100) + time.Second)
 	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
 		t.Errorf("expired token: %d", status)
 	}

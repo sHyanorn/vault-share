@@ -66,3 +66,4 @@
 - [x] Failed sign-outs kept pending and sent again (F71)
 - [x] Failed session checks shown as such (F72)
 - [x] Stored keys the session does not open signed out (F73)
+- [x] Downloads cut off by the network resume with the same token (D014)

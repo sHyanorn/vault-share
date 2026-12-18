@@ -8,11 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -54,6 +56,9 @@ type files struct {
 	quota        int64
 	now          func() time.Time
 	log          *slog.Logger
+
+	// transfers maps the hash of a download token to its running transfer.
+	transfers sync.Map
 }
 
 type createRequest struct {
@@ -243,9 +248,9 @@ type downloadResponse struct {
 }
 
 // download verifies the signed challenge, takes one download from the count
-// and issues a one-time token for the content, both in one transaction. The
-// count is taken here, not when the stream finishes, so an interrupted
-// download cannot be repeated.
+// and issues a token for the content, both in one transaction. The count is
+// taken here, not when the stream finishes, so parallel requests cannot take
+// more downloads than allowed (F48).
 func (h *files) download(w http.ResponseWriter, r *http.Request) {
 	var req downloadRequest
 	if !decodeJSON(w, r, &req) {
@@ -281,7 +286,10 @@ func (h *files) download(w http.ResponseWriter, r *http.Request) {
 	}
 	try.pass(false)
 	token := randomBytes(tokenBytes)
-	left, granted, err := h.store.GrantDownload(ctx, f.ID, hashToken(token), now, now.Add(downloadTokenTTL))
+	// The longest transfer of the file on top, so that one cut off at its
+	// deadline can still be resumed (D014).
+	expires := now.Add(downloadTokenTTL + transferTime(f.SizeBytes))
+	left, granted, err := h.store.GrantDownload(ctx, f.ID, hashToken(token), now, expires)
 	if err != nil {
 		internalError(w, h.log, "grant download", err)
 		return
@@ -298,11 +306,14 @@ func (h *files) download(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// content streams the ciphertext for a one-time download token. A token that
-// is not valid costs no storage request. The content is opened before the
-// token is consumed, so no purge can take the bytes from a granted download;
-// on the last permitted download the file is removed before the stream
-// starts, and the open reader still delivers every byte.
+// content streams the ciphertext for a download token, from the start or,
+// for a transfer that was cut off, from the byte that `Range: bytes=N-` names.
+// A token that is not valid costs no storage request, and a token serves one
+// transfer at a time. The content is opened while the token is pending, so no
+// purge can take the bytes from it. The token is spent, and on the last
+// permitted download the file removed, once every byte but the last has gone
+// out; the last follows, so a client holding the whole content finds the
+// token spent. Until then the token can resume the transfer (D014).
 func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, ok := decodeFixed(r.URL.Query().Get("token"), tokenBytes)
@@ -316,15 +327,36 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		h.lookupError(w, r, "load file", err)
 		return
 	}
-	now := h.now()
+	extendDeadlines(w, f.SizeBytes)
+	// One transfer per token: a new request comes from the token's holder, so
+	// it ends the transfer still running and waits for it to stop (D014).
 	tokenHash := hashToken(token)
-	valid, err := h.store.DownloadTokenValid(ctx, id, tokenHash, now)
+	t := &transfer{w: w, done: make(chan struct{})}
+	if prev, running := h.transfers.Swap(string(tokenHash), t); running {
+		prev.(*transfer).end()
+		<-prev.(*transfer).done
+	}
+	defer func() {
+		t.mu.Lock()
+		t.w = nil
+		t.mu.Unlock()
+		h.transfers.CompareAndDelete(string(tokenHash), t)
+		close(t.done)
+	}()
+	valid, err := h.store.DownloadTokenValid(ctx, id, tokenHash, h.now())
 	if err != nil {
 		internalError(w, h.log, "check download token", err)
 		return
 	}
 	if !valid {
 		notFound(w, r)
+		return
+	}
+	ranged := r.Header.Get("Range")
+	start, ok := rangeStart(ranged, f.SizeBytes)
+	if !ok {
+		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(f.SizeBytes, 10))
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, "invalid_range", "range must be bytes=N- with N below the content size")
 		return
 	}
 	rc, err := h.blobs.Open(ctx, id)
@@ -337,28 +369,73 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
-	valid, err = h.store.ConsumeDownloadToken(ctx, id, tokenHash, now)
-	if err != nil {
-		internalError(w, h.log, "consume download token", err)
+	if _, err := io.CopyN(io.Discard, rc, start); err != nil {
+		internalError(w, h.log, "skip to the range", err)
 		return
 	}
-	if !valid {
-		notFound(w, r)
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment")
+	w.Header().Set("Content-Length", strconv.FormatInt(f.SizeBytes-start, 10))
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusOK
+	if ranged != "" {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, f.SizeBytes-1, f.SizeBytes))
+		status = http.StatusPartialContent
+	}
+	w.WriteHeader(status)
+	_, err = io.CopyN(w, rc, f.SizeBytes-start-1)
+	if err == nil {
+		err = http.NewResponseController(w).Flush()
+	}
+	if err != nil {
+		h.log.Debug("download interrupted", "id", id, "err", err)
+		return
+	}
+	// Every byte but the last went out: the transfer is done whether or not
+	// the client is still there.
+	ctx = context.WithoutCancel(ctx)
+	now := h.now()
+	if _, err := h.store.ConsumeDownloadToken(ctx, id, tokenHash, now); err != nil {
+		h.log.Error("consume download token", "id", id, "err", err)
 		return
 	}
 	// The count may have reached zero since f was read, for a download
 	// granted meanwhile, so every redemption asks; burn removes nothing
 	// while downloads or tokens are left (F58).
 	h.burn(ctx, id, now)
-
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment")
-	w.Header().Set("Content-Length", strconv.FormatInt(f.SizeBytes, 10))
-	w.Header().Set("Cache-Control", "no-store")
-	extendDeadlines(w, f.SizeBytes)
 	if _, err := io.Copy(w, rc); err != nil {
 		h.log.Debug("download interrupted", "id", id, "err", err)
 	}
+}
+
+// transfer is a content download in progress.
+type transfer struct {
+	mu   sync.Mutex
+	w    http.ResponseWriter // nil once the handler has returned
+	done chan struct{}       // closed when the handler returns
+}
+
+// end makes the transfer's next write fail, also one blocked on a client
+// that went silent; once the handler has returned it does nothing.
+func (t *transfer) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.w != nil {
+		_ = http.NewResponseController(t.w).SetWriteDeadline(time.Now())
+	}
+}
+
+// rangeStart reads a Range header of the one form a resumed download sends,
+// bytes=N- with N inside the content, and returns N; no header means 0.
+func rangeStart(header string, size int64) (int64, bool) {
+	if header == "" {
+		return 0, true
+	}
+	first, ok := strings.CutPrefix(header, "bytes=")
+	first, dash := strings.CutSuffix(first, "-")
+	n, err := strconv.ParseUint(first, 10, 63)
+	return int64(n), ok && dash && err == nil && int64(n) < size
 }
 
 // burn removes a file whose downloads are used up, unless another download
@@ -474,14 +551,20 @@ func (h *files) lookupError(w http.ResponseWriter, r *http.Request, what string,
 	internalError(w, h.log, what, err)
 }
 
+// transferTime is the longest a transfer of size bytes may take before its
+// deadline cuts it off.
+func transferTime(size int64) time.Duration {
+	return 2*transferGrace + time.Duration(size/minTransferRate)*time.Second
+}
+
 // extendDeadlines gives a transfer of size bytes time to complete on both
 // the read and the write side; the server's own timeouts are tuned for
 // small requests. Deadlines are wall-clock, hence time.Now.
 func extendDeadlines(w http.ResponseWriter, size int64) {
-	deadline := time.Now().Add(transferGrace + time.Duration(size/minTransferRate)*time.Second)
+	end := time.Now().Add(transferTime(size))
 	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(deadline)
-	_ = rc.SetWriteDeadline(deadline.Add(transferGrace))
+	_ = rc.SetReadDeadline(end.Add(-transferGrace))
+	_ = rc.SetWriteDeadline(end)
 }
 
 // trackedReader remembers whether the request body itself failed, so a
