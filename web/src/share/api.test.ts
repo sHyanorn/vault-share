@@ -3,6 +3,7 @@ import { decryptStream, deriveKeys, encryptStream } from '../crypto/index.ts'
 import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
 import {
+  canStreamUploads,
   createFile,
   deleteFile,
   downloadContent,
@@ -176,6 +177,17 @@ describe('downloadContent after a network error', () => {
   })
 })
 
+describe('canStreamUploads', () => {
+  // Node's fetch, like WebKit's, reads duplex and keeps the stream.
+  it('needs navigator.userAgentData, which only Chromium has', () => {
+    vi.stubGlobal('location', { href: 'https://share.example/' })
+    vi.stubGlobal('navigator', {})
+    expect(canStreamUploads()).toBe(false)
+    vi.stubGlobal('navigator', { userAgentData: {} })
+    expect(canStreamUploads()).toBe(true)
+  })
+})
+
 describe('streamContent', () => {
   it('sends the stream with the owner token and counts what the request takes', async () => {
     const bytes = randomBytes(200_000)
@@ -207,7 +219,14 @@ describe('streamContent', () => {
   })
 
   it('resolves to false when refused before taking a byte', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('h2')))
+    // The refusal comes a task later, time for a stream that reads ahead.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        throw new TypeError('h2')
+      }),
+    )
     const fractions: number[] = []
     const streamed = await streamContent(
       'x',
