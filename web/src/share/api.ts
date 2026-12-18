@@ -39,10 +39,13 @@ type StreamInit = RequestInit & { duplex: 'half' }
 
 /**
  * Whether fetch can send a stream as a request body, as Chromium can over
- * HTTP/2. A browser that cannot never reads duplex and sends the stream's
- * text, typed text/plain.
+ * HTTP/2. Firefox never reads duplex and sends the stream's text, typed
+ * text/plain. WebKit reads duplex and keeps the stream, then fails to send
+ * it, so the browser must also have navigator.userAgentData, which only
+ * Chromium has.
  */
 export function canStreamUploads(): boolean {
+  if (!('userAgentData' in navigator)) return false
   let duplexRead = false
   const init: StreamInit = {
     method: 'PUT',

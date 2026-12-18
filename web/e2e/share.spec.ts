@@ -169,8 +169,8 @@ test('without streamed request bodies an upload goes up whole', async ({
   page,
   context,
 }) => {
-  // A browser that cannot stream a request body, as Firefox and Safari: it
-  // never reads duplex and sends the stream's text.
+  // Firefox's fetch, which cannot stream a request body: it never reads
+  // duplex and sends the stream's text.
   await page.addInitScript(() => {
     const Native = Request
     globalThis.Request = class extends Native {
