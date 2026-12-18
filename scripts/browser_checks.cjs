@@ -470,7 +470,8 @@ async function main() {
     viewport: { width: 1000, height: 700 },
     deviceScaleFactor: 2,
   })
-  // Take the Blob download path so Playwright receives the decrypted file.
+  // Without the save dialog the browser downloads the file, so Playwright
+  // receives it decrypted.
   await context.addInitScript(() => delete window.showSaveFilePicker)
   await captureBodies(context)
   console.log(`vault-share browser checks against ${base}`)

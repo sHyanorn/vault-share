@@ -11,7 +11,7 @@ import (
 
 // spaHandler serves the built frontend. Paths that do not name a file fall
 // back to index.html so the client-side router can handle them, for example
-// /f/{id}. Directories are never listed.
+// /f/{id}; paths under /dl/ find nothing. Directories are never listed.
 type spaHandler struct {
 	fsys  fs.FS
 	files http.Handler
@@ -42,6 +42,13 @@ func (h *spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// A traversal attempt fails the Stat and falls through to index.html.
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	// The service worker answers /dl/ (D015). A request for it that reaches
+	// the server, such as a retry from the browser's list of downloads, must
+	// not be saved as a file holding the index.
+	if strings.HasPrefix(name, "dl/") {
+		http.NotFound(w, r)
+		return
+	}
 	if name != "" && name != "index.html" {
 		if info, err := fs.Stat(h.fsys, name); err == nil && !info.IsDir() {
 			if strings.HasPrefix(name, "assets/") {

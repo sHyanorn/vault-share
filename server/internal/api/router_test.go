@@ -243,6 +243,7 @@ func TestSPA(t *testing.T) {
 		{"unhashed file", "/favicon.svg", http.StatusOK, "<svg/>", "no-cache"},
 		{"missing asset", "/assets/nope.js", http.StatusOK, "INDEX", "no-cache"},
 		{"directory is not listed", "/assets/", http.StatusOK, "INDEX", "no-cache"},
+		{"download path", "/dl/0b5f9c1e-6a2d-4c3b-9e8f-7a6b5c4d3e2f", http.StatusNotFound, "404 page not found", "no-cache"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -55,6 +55,9 @@ export function describeError(error: unknown, task: Task): string {
       return 'Something went wrong. Nothing was shared.'
     case 'download':
       if (error instanceof ApiError) return unreachable
+      // The download the service worker streams was cancelled in the browser.
+      if (error instanceof DOMException && error.name === 'AbortError')
+        return 'The download was cancelled.'
       if (error instanceof TypeError)
         return 'The connection was interrupted. The download was discarded.'
       return 'The file could not be decrypted. The download was discarded.'
