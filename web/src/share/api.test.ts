@@ -153,6 +153,7 @@ describe('downloadContent after a network error', () => {
     await expect(
       collect(await downloadContent('x', 'tok')),
     ).rejects.toBeInstanceOf(TypeError)
+    expect(fetch).toHaveBeenCalledTimes(2)
     vi.stubGlobal(
       'fetch',
       vi
@@ -165,5 +166,6 @@ describe('downloadContent after a network error', () => {
     await expect(
       collect(await downloadContent('x', 'tok')),
     ).rejects.toMatchObject({ status: 404 })
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 })
