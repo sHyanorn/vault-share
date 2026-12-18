@@ -34,18 +34,34 @@ async function shot(page, name) {
 }
 
 // Request bodies, taken by interception: Playwright reports none for a Blob
-// sent by XHR. Interception sees none for a stream sent by fetch, so these
-// pages cannot stream a request body and upload the ciphertext as a Blob, as
-// Firefox and Safari do (D015).
+// sent by XHR. Interception sees none for a stream sent by fetch, the upload's
+// path in Chromium (D015), so the page hands over each chunk of such a body,
+// by URL, as the request takes it. The pull-based wrapper reads nothing ahead
+// of the request, so a stream refused over HTTP/1.1 still falls back.
 const bodies = new WeakMap()
+const streamed = new Map()
 
 async function captureBodies(context) {
+  await context.exposeBinding('streamedChunk', (_, url, chunk) =>
+    streamed.set(url, Buffer.concat([streamed.get(url) ?? Buffer.alloc(0), Buffer.from(chunk)])))
   await context.addInitScript(() => {
-    const Native = Request
-    window.Request = class extends Native {
-      constructor(input, init) {
-        super(input, init?.body instanceof ReadableStream ? { method: init.method, body: String(init.body) } : init)
-      }
+    const send = window.fetch
+    window.fetch = async (input, init) => {
+      if (!(init?.body instanceof ReadableStream)) return send(input, init)
+      const url = new URL(input, location.href).href
+      // A request refused before its first byte has an empty body.
+      await window.streamedChunk(url, new Uint8Array())
+      const reader = init.body.getReader()
+      const body = new ReadableStream({
+        async pull(controller) {
+          const { done, value } = await reader.read()
+          if (done) return controller.close()
+          await window.streamedChunk(url, value)
+          controller.enqueue(value)
+        },
+        cancel: (reason) => reader.cancel(reason),
+      }, { highWaterMark: 0 })
+      return send(input, { ...init, body })
     }
   })
   await context.route('**/*', (route) => {
@@ -64,7 +80,7 @@ function record(context) {
         method: req.method(),
         url: req.url(),
         headers: await req.allHeaders().catch(() => req.headers()),
-        body: bodies.get(req) ?? null,
+        body: bodies.get(req) ?? streamed.get(req.url()) ?? null,
       })),
     )
 }
