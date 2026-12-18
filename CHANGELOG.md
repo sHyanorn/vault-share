@@ -4,14 +4,16 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ## [1.1.0] - DATE
 
-Downloads that the network cuts off resume, Chromium streams uploads, several files go as one zip, and a slow transfer is cut off only when it stalls. Breaking changes: none. The configuration, the stored schema, the share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working.
+Downloads that the network cuts off resume, Chromium streams uploads, several files go as one zip, and a slow transfer is cut off only when it stalls or runs 3 hours. Breaking changes: none at the default size limit. With VAULT_MAX_FILE_BYTES above about 5.2 GiB on local storage, the largest files must now average more than 512 KiB/s, since no transfer runs past 3 hours; S3, capped at 5 GiB, is not affected. The configuration, the stored schema, the share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working.
 
 ### Web client
 
 - A download that the network cuts off resumes with the same token from the first byte it lacks, and keeps trying until the server refuses the token: after a network error, a 429 or a 5xx it waits a second, then twice as long after each attempt that brought no byte, up to 30 seconds (3d2ad13, ee815ff; D014).
 - Chromium streams the encrypted upload over HTTP/2, so its memory no longer grows with the file. Firefox, Safari and a stream refused over HTTP/1.1 send a Blob as before (0b5633f, 1abd8f4; D015).
-- The upload page takes several files, from the picker or a drop. Two or more go up as one zip, packed in the browser without compression and named after the first file, as in "report.pdf and 2 more.zip", at most 65,535 files to a share. The recipient's page is unchanged (cb2e9f7; D041).
-- An upload cut off by a server limit says which one: no data for a minute, 3 hours in all, or the share's expiry. It used to say only "Something went wrong" (e669800).
+- A streamed upload shows Uploading without a separate Encrypting step, since it encrypts as it sends (0b5633f; D015).
+- The upload page takes several files, from the picker or a drop. Two or more go up as one zip, packed in the browser without compression and named after the first file, as in "report.pdf and 2 more.zip". The recipient's page is unchanged (cb2e9f7; D041).
+- In the zip, a name already taken, in any letter case, gets " (2)", " (3)" before its extension, and each entry keeps its file's modification time. More than 65,535 files are refused with "Choose at most 65,535 files." (cb2e9f7; D041).
+- An upload cut off by a server limit says which one: less than 64 KiB in a minute, 3 hours in all, or the share's expiry. It used to say only "Something went wrong" (e669800).
 - The client is built with Vite 8.4.4, for GHSA-p4f5-76q4-ffq7, and packs zips with client-zip 2.6.0, its one new dependency (4e4f647, cb2e9f7).
 
 ### Server
@@ -25,7 +27,9 @@ Downloads that the network cuts off resume, Chromium streams uploads, several fi
 ### Operators
 
 - No new setting and no schema change. An upgrade in place keeps the database, the stored files and every link shared.
-- A restore now ends, before vaultd starts, with one sqlite3 statement that expires every share and deletes the download tokens; docs/OPERATIONS.md gives it for a plain host and under Compose. Without it the restored database serves shares burned or deleted since the backup, and tokens granted before the backup fetch their files again. With it, every link shared before the restore stops working (868409f, 43fa123).
+- The 3-hour cap is fixed and does not follow VAULT_MAX_FILE_BYTES: a transfer of a file at the limit must finish within 3 hours, which for 5 GiB needs about 4 Mbit/s (8758bd7; D014).
+- A restore now ends, before vaultd starts, with one sqlite3 command that expires every share and deletes the download tokens; docs/OPERATIONS.md gives it for a plain host and under Compose. Without it the restored database serves shares burned or deleted since the backup, and tokens granted before the backup fetch their files again. With it, every link shared before the restore stops working (868409f, 43fa123).
+- Under Compose the restore pulls alpine:3.25 by digest and installs sqlite in it, so it needs network access (43fa123).
 - Threat model: a client that moves 64 KiB a minute holds a connection for up to 3 hours. A download cut off and not resumed leaves the file in storage, and its token able to fetch the ciphertext, until the token expires, so ciphertext can go out for up to 6 hours 5 minutes after its token was issued (2b47797, 8758bd7, dbc6025; D014).
 
 ### Client manifest
@@ -34,7 +38,7 @@ The release carries a new client-manifest.json and its attestation, as described
 
 ### Remaining
 
-A connection that breaks in the last few MiB of a download can spend its token while the recipient does not hold the whole file (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
+A connection that breaks in the last few MiB of a download can spend its token while the recipient does not hold the whole file (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). The 429 for too many transfers in progress carries no Retry-After header, unlike the 429 of the request budgets (75e92ec). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
 
 ## [1.0.1] - 2026-11-22
 

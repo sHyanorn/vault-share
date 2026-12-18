@@ -27,7 +27,7 @@ const byCode: Record<Task, Record<string, string>> = {
     capacity: 'The service is full right now. Try again later.',
     rate_limited: 'Too many uploads from your network. Try again later.',
     stalled:
-      'No data reached the server for a minute, so the upload stopped. Nothing was shared.',
+      'Less than 64 KiB reached the server in a minute, so the upload stopped. Nothing was shared.',
     time_limit:
       'The upload took longer than 3 hours, the most the server allows. Nothing was shared.',
     expired:

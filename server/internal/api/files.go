@@ -206,7 +206,7 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(body.err, os.ErrDeadlineExceeded):
 		switch {
 		case !body.atEnd:
-			writeError(w, http.StatusBadRequest, "stalled", "no data arrived for a minute")
+			writeError(w, http.StatusBadRequest, "stalled", "less than 64 KiB arrived in a minute")
 		case left < maxTransferTime:
 			writeError(w, http.StatusBadRequest, "expired", "the share expired before the upload finished")
 		default:

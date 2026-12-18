@@ -5,7 +5,7 @@ import { describeError } from './errors.ts'
 describe('describeError', () => {
   it('names the limit that cut an upload off', () => {
     const limits = [
-      ['stalled', 'for a minute'],
+      ['stalled', 'Less than 64 KiB'],
       ['time_limit', '3 hours'],
       ['expired', 'expired before the upload finished'],
     ]
