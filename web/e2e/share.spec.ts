@@ -1,6 +1,9 @@
-import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { expect, test, type Page } from '@playwright/test'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test, type Browser, type Page } from '@playwright/test'
 
 // A headless browser cannot answer the save dialog, so downloads take the
 // Blob path that browsers without the File System Access API use.
@@ -83,6 +86,114 @@ test('a shared file downloads once, decrypted, and is then gone', async ({
   expect((await download(recipient)).equals(content)).toBe(true)
   await recipient.reload()
   await expect(recipient.getByText(gone)).toBeVisible()
+})
+
+async function writeRandomFile(path: string, mib: number) {
+  const file = await open(path, 'w')
+  for (let i = 0; i < mib; i++) await file.write(randomBytes(1 << 20))
+  await file.close()
+}
+
+async function sha256(path: string) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+/** The peak resident memory of each kind of process of the browser, in MiB. */
+async function peakMemory(browser: Browser) {
+  const cdp = await browser.newBrowserCDPSession()
+  const { processInfo } = await cdp.send('SystemInfo.getProcessInfo')
+  const peaks: Record<string, number> = {}
+  for (const { type, id } of processInfo) {
+    const status = await readFile(`/proc/${id}/status`, 'utf8')
+    const mib = Math.round(
+      Number(/^VmHWM:\s+(\d+) kB$/m.exec(status)![1]) / 1024,
+    )
+    peaks[type] = Math.max(peaks[type] ?? 0, mib)
+  }
+  return peaks
+}
+
+// Chromium streams the upload over HTTP/2, so no process holds the
+// ciphertext whole: a file eight times larger raises no process's peak
+// memory by 64 MiB. Each upload runs in a browser of its own.
+test('an upload holds no whole copy of the file in memory', async ({
+  playwright,
+  baseURL,
+  context,
+}) => {
+  test.skip(process.platform !== 'linux', 'peak memory comes from /proc')
+  test.setTimeout(600_000)
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-'))
+  try {
+    const uploads = []
+    for (const mib of [64, 512]) {
+      const path = join(dir, `${mib}.bin`)
+      await writeRandomFile(path, mib)
+      const browser = await playwright.chromium.launch()
+      const page = await browser.newPage({ baseURL, ignoreHTTPSErrors: true })
+      await page.goto('/')
+      await page.setInputFiles('input[type=file]', path)
+      await page.getByRole('button', { name: 'Create link' }).click()
+      await expect(page.getByText('Your link is ready')).toBeVisible({
+        timeout: 300_000,
+      })
+      const link = await page.locator('.share-link code').first().textContent()
+      uploads.push({ mib, path, link: link!, peaks: await peakMemory(browser) })
+      await browser.close()
+    }
+    // Each share downloads and decrypts to its file.
+    for (const { path, link } of uploads) {
+      const visit = await context.newPage()
+      await visit.goto(link)
+      const [file] = await Promise.all([
+        visit.waitForEvent('download'),
+        visit.getByRole('button', { name: 'Download' }).click(),
+      ])
+      expect(await sha256(await file.path())).toBe(await sha256(path))
+      await file.delete()
+      await visit.close()
+    }
+    const [small, large] = uploads
+    for (const { mib, peaks } of uploads)
+      console.log(`peak MiB, ${mib} MiB upload: ${JSON.stringify(peaks)}`)
+    for (const [type, peak] of Object.entries(large!.peaks))
+      expect(peak - small!.peaks[type]!, type).toBeLessThan(64)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('without streamed request bodies an upload goes up whole', async ({
+  page,
+  context,
+}) => {
+  // A browser that cannot stream a request body, as Firefox and Safari: it
+  // never reads duplex and sends the stream's text.
+  await page.addInitScript(() => {
+    const Native = Request
+    globalThis.Request = class extends Native {
+      constructor(input: string | URL | Request, init?: RequestInit) {
+        super(
+          input,
+          init?.body instanceof ReadableStream
+            ? { method: init.method, body: String(init.body) }
+            : init,
+        )
+      }
+    }
+  })
+  const content = randomBytes(3 << 20)
+  await page.goto('/')
+  const put = page.waitForRequest((r) => r.method() === 'PUT')
+  const { link } = await createLink(page, 'whole.bin', content)
+  // A Blob goes up with its length, a stream without one.
+  expect((await (await put).allHeaders())['content-length']).toBeDefined()
+
+  const recipient = await context.newPage()
+  await recipient.goto(link)
+  expect((await download(recipient)).equals(content)).toBe(true)
 })
 
 test('a file can allow several downloads', async ({ page, context }) => {

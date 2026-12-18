@@ -34,10 +34,20 @@ async function shot(page, name) {
 }
 
 // Request bodies, taken by interception: Playwright reports none for a Blob
-// sent by XHR, which is how the ciphertext is uploaded.
+// sent by XHR. Interception sees none for a stream sent by fetch, so these
+// pages cannot stream a request body and upload the ciphertext as a Blob, as
+// Firefox and Safari do (D015).
 const bodies = new WeakMap()
 
 async function captureBodies(context) {
+  await context.addInitScript(() => {
+    const Native = Request
+    window.Request = class extends Native {
+      constructor(input, init) {
+        super(input, init?.body instanceof ReadableStream ? { method: init.method, body: String(init.body) } : init)
+      }
+    }
+  })
   await context.route('**/*', (route) => {
     bodies.set(route.request(), route.request().postDataBuffer())
     return route.fallback()

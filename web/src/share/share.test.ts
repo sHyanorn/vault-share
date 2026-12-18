@@ -17,11 +17,13 @@ import { ApiError } from '../http.ts'
 import * as api from './api.ts'
 import { parseLocation } from './link.ts'
 import type { Sink } from './save.ts'
-import { downloadShare, openShare, uploadFile } from './share.ts'
+import { downloadShare, openShare, uploadFile, type Progress } from './share.ts'
 
 vi.mock('./api.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api.ts')>()),
   createFile: vi.fn(),
+  canStreamUploads: vi.fn(),
+  streamContent: vi.fn(),
   uploadContent: vi.fn(),
   getMeta: vi.fn(),
   requestDownload: vi.fn(),
@@ -89,6 +91,84 @@ describe('uploadFile', () => {
     expect(toBase64Url(await exportAuthKey(keys.authKey))).toBe(
       request.auth_key,
     )
+  })
+})
+
+describe('uploadFile where fetch streams a request body', () => {
+  async function upload(
+    plaintext: Uint8Array<ArrayBuffer>,
+    onProgress: (progress: Progress) => void = () => {},
+  ) {
+    vi.mocked(api.createFile).mockResolvedValue({
+      id: 'AAAAAAAAAAAAAAAAAAAAAA',
+      owner_token: 'owner',
+      upload_url: '/x',
+      expires_at: 1_800_000_000,
+    })
+    vi.mocked(api.canStreamUploads).mockReturnValueOnce(true)
+    vi.stubGlobal('window', { location: { origin: 'https://share.example' } })
+    const share = await uploadFile(
+      new File([plaintext], 'notes.txt'),
+      { expiresIn: 3600, maxDownloads: 1 },
+      onProgress,
+    )
+    const url = new URL(share.link)
+    return deriveKeys(parseLocation(url.pathname, url.hash)!.secret!)
+  }
+
+  it('streams the ciphertext and builds no Blob', async () => {
+    const plaintext = randomBytes(200_000)
+    let sent = new Uint8Array()
+    vi.mocked(api.streamContent).mockImplementationOnce(
+      async (id, body, size) => {
+        expect(id).toBe('AAAAAAAAAAAAAAAAAAAAAA')
+        expect(size).toBe(encryptedSize(plaintext.length))
+        sent = await collect(body)
+        return true
+      },
+    )
+    const keys = await upload(plaintext)
+    expect(api.uploadContent).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(encryptedSize(plaintext.length))
+    expect(await collect(decryptStream(streamOf(sent), keys.fileKey))).toEqual(
+      plaintext,
+    )
+  })
+
+  it('sends a Blob when the stream is refused before its first byte', async () => {
+    const plaintext = randomBytes(200_000)
+    vi.mocked(api.streamContent).mockResolvedValueOnce(false)
+    const actual = await vi.importActual<typeof import('./api.ts')>('./api.ts')
+    vi.mocked(api.uploadContent).mockImplementationOnce(actual.uploadContent)
+    let sent = new Blob()
+    // An XMLHttpRequest whose upload completes at once.
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        status = 0
+        upload: { onprogress?: (event: Partial<ProgressEvent>) => void } = {}
+        onload?: () => void
+        open() {}
+        setRequestHeader() {}
+        send(body: Blob) {
+          sent = body
+          this.upload.onprogress?.({
+            lengthComputable: true,
+            loaded: body.size,
+            total: body.size,
+          })
+          this.status = 204
+          this.onload?.()
+        }
+      },
+    )
+    const progress: Progress[] = []
+    const keys = await upload(plaintext, (p) => progress.push(p))
+    expect(progress.at(-1)).toEqual({ phase: 'uploading', fraction: 1 })
+    const ciphertext = new Uint8Array(await sent.arrayBuffer())
+    expect(
+      await collect(decryptStream(streamOf(ciphertext), keys.fileKey)),
+    ).toEqual(plaintext)
   })
 })
 

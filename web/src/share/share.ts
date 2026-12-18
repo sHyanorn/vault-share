@@ -75,8 +75,9 @@ export async function uploadFile(
     type: file.type || 'application/octet-stream',
     size: file.size,
   })
+  const size = encryptedSize(file.size)
   const created = await api.createFile({
-    size: encryptedSize(file.size),
+    size,
     meta: toBase64Url(meta),
     auth_key: toBase64Url(await exportAuthKey(keys.authKey)),
     expires_in: options.expiresIn,
@@ -89,23 +90,37 @@ export async function uploadFile(
     linkKey: key,
   })
 
-  const counted = file
-    .stream()
-    .pipeThrough(
-      counter(file.size, (fraction) =>
-        onProgress({ phase: 'encrypting', fraction }),
-      ),
+  const uploading = (fraction: number) =>
+    onProgress({ phase: 'uploading', fraction })
+  const streamed =
+    api.canStreamUploads() &&
+    (await api.streamContent(
+      created.id,
+      encryptStream(file.stream(), keys.fileKey),
+      size,
+      created.owner_token,
+      uploading,
+    ))
+  if (!streamed) {
+    const counted = file
+      .stream()
+      .pipeThrough(
+        counter(file.size, (fraction) =>
+          onProgress({ phase: 'encrypting', fraction }),
+        ),
+      )
+    // The browser streams the Blob into its own storage as records are sealed.
+    const ciphertext = await new Response(
+      encryptStream(counted, keys.fileKey),
+      { headers: { 'Content-Type': 'application/octet-stream' } },
+    ).blob()
+    await api.uploadContent(
+      created.id,
+      ciphertext,
+      created.owner_token,
+      uploading,
     )
-  // The browser streams the Blob into its own storage as records are sealed.
-  const ciphertext = await new Response(encryptStream(counted, keys.fileKey), {
-    headers: { 'Content-Type': 'application/octet-stream' },
-  }).blob()
-  await api.uploadContent(
-    created.id,
-    ciphertext,
-    created.owner_token,
-    (fraction) => onProgress({ phase: 'uploading', fraction }),
-  )
+  }
   const origin = window.location.origin
   return {
     id: created.id,

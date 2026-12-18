@@ -34,7 +34,71 @@ export function createFile(req: CreateRequest): Promise<CreateResponse> {
   return request('POST', '/files', { body: req })
 }
 
-/** Streams the ciphertext with XMLHttpRequest, the one transport with upload progress everywhere. */
+// The Fetch standard's duplex, which TypeScript's DOM types lack.
+type StreamInit = RequestInit & { duplex: 'half' }
+
+/**
+ * Whether fetch can send a stream as a request body, as Chromium can over
+ * HTTP/2. A browser that cannot never reads duplex and sends the stream's
+ * text, typed text/plain.
+ */
+export function canStreamUploads(): boolean {
+  let duplexRead = false
+  const init: StreamInit = {
+    method: 'PUT',
+    body: new ReadableStream(),
+    get duplex() {
+      duplexRead = true
+      return 'half' as const
+    },
+  }
+  const typed = new Request(location.href, init).headers.has('Content-Type')
+  return duplexRead && !typed
+}
+
+/**
+ * Streams the ciphertext with fetch, so no copy of it is held whole. Progress
+ * counts the bytes the request has taken from body. Resolves to false when
+ * the request failed before it took a byte, as on an HTTP/1.1 connection,
+ * which refuses a streamed body; the content can then go up with
+ * uploadContent.
+ */
+export async function streamContent(
+  id: string,
+  body: ReadableStream<Uint8Array>,
+  size: number,
+  ownerToken: string,
+  onProgress: (fraction: number) => void,
+): Promise<boolean> {
+  let taken = 0
+  const counted = body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        taken += chunk.length
+        onProgress(taken / size)
+        controller.enqueue(chunk)
+      },
+    }),
+  )
+  const init: StreamInit = {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${ownerToken}` },
+    body: counted,
+    duplex: 'half',
+  }
+  let res: Response
+  try {
+    res = await fetch(`${base}/files/${id}/content`, init)
+  } catch {
+    if (taken === 0) return false
+    throw new ApiError(0, 'network')
+  }
+  if (res.status !== 204)
+    throw new ApiError(res.status, errorCode(await res.text()))
+  return true
+}
+
+/** Sends the ciphertext with XMLHttpRequest, the one transport with upload progress everywhere. */
 export function uploadContent(
   id: string,
   body: Blob,

@@ -23,6 +23,7 @@ vi.mock('./api.ts', () => ({ listFiles: vi.fn(), keepFile: vi.fn() }))
 vi.mock('../share/api.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../share/api.ts')>()),
   createFile: vi.fn(),
+  canStreamUploads: vi.fn(),
   uploadContent: vi.fn(),
 }))
 
