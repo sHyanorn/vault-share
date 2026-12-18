@@ -295,3 +295,68 @@ func TestRangesOtherThanAResumptionAreRefused(t *testing.T) {
 		t.Errorf("token after the last byte: %d, want 404", status)
 	}
 }
+
+// Content that fits in the server's buffers goes out in the final flush. When
+// that fails, as it does on a client that reset its connection, the token
+// stays to fetch the content again.
+func TestFailedFinalFlushKeepsTheToken(t *testing.T) {
+	e, paused := newPausedEnv(t)
+	paused.cut = 200
+	sh := e.shared(400, 1, 3600)
+	dl, _ := e.token(sh)
+	conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\n\r\n", sh.id, dl.Token, testHost)
+	<-paused.paused
+	if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	close(paused.release)
+	<-paused.ended
+
+	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
+		t.Errorf("token after a transfer whose final flush failed: %d, %d bytes; want 200 and the content", status, len(body))
+	}
+}
+
+// heldDelete holds the removal of burned content until the client has read
+// the whole content, or a second has passed, and records which came first.
+type heldDelete struct {
+	blob.Store
+	read    chan struct{}
+	deleted chan struct{}
+	early   bool
+}
+
+func (b *heldDelete) Delete(ctx context.Context, id string) error {
+	defer close(b.deleted)
+	select {
+	case <-b.read:
+		b.early = true
+	case <-time.After(time.Second):
+	}
+	return b.Store.Delete(ctx, id)
+}
+
+func TestLastByteWaitsForTheTokenToBeSpent(t *testing.T) {
+	held := &heldDelete{read: make(chan struct{}), deleted: make(chan struct{})}
+	e := newEnvWith(t, func(o *Options) {
+		held.Store = o.Blobs
+		o.Blobs = held
+	})
+	sh := e.shared(resumeSize, 1, 3600)
+	dl, _ := e.token(sh)
+	status, body, _ := e.content(sh.id, dl.Token)
+	close(held.read)
+	<-held.deleted
+	if status != http.StatusOK || !bytes.Equal(body, sh.content) {
+		t.Fatalf("download: %d, %d bytes", status, len(body))
+	}
+	if held.early {
+		t.Error("the whole content arrived before the token was spent and the file burned")
+	}
+}

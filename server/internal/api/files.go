@@ -386,7 +386,7 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 	_, err = io.CopyN(w, rc, f.SizeBytes-start-1)
 	if err == nil {
-		err = http.NewResponseController(w).Flush()
+		err = flushError(w)
 	}
 	if err != nil {
 		h.log.Debug("download interrupted", "id", id, "err", err)
@@ -406,6 +406,22 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	h.burn(ctx, id, now)
 	if _, err := io.Copy(w, rc); err != nil {
 		h.log.Debug("download interrupted", "id", id, "err", err)
+	}
+}
+
+// flushError flushes w and returns the write error, which
+// http.ResponseController drops for a wrapper that has Flush but no
+// FlushError, such as the request log's.
+func flushError(w http.ResponseWriter) error {
+	for {
+		if f, ok := w.(interface{ FlushError() error }); ok {
+			return f.FlushError()
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return http.NewResponseController(w).Flush()
+		}
+		w = u.Unwrap()
 	}
 }
 
