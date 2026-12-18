@@ -108,6 +108,8 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		quota:        opts.MaxTotalBytes,
 		now:          now,
 		log:          opts.Logger,
+		uploads:      newInProgress(maxUploadsPerClient),
+		downloads:    newInProgress(maxDownloadsPerClient),
 	}
 
 	a := &accounts{

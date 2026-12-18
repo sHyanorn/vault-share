@@ -37,11 +37,17 @@ const (
 	tokenBytes         = 32
 	challengeTTL       = 2 * time.Minute
 	downloadTokenTTL   = 5 * time.Minute
-	// A transfer is cut off once a read or write has waited transferGrace
-	// for the client, or once it has run maxTransferTime: a file at the
-	// default limit of 1 GiB takes 2 h 23 min at 1 Mbit/s (D014).
-	transferGrace   = time.Minute
-	maxTransferTime = 3 * time.Hour
+	// A transfer is cut off once transferGrace passes without progressBytes,
+	// one record of the share format, moving, or once it has run
+	// maxTransferTime: a file at the default limit of 1 GiB takes 2 h 23 min
+	// at 1 Mbit/s. A client may have maxUploadsPerClient uploads and
+	// maxDownloadsPerClient downloads in progress, about what its budgets
+	// let it hold under the deadlines that came before (D014).
+	transferGrace         = time.Minute
+	progressBytes         = 64 << 10
+	maxTransferTime       = 3 * time.Hour
+	maxUploadsPerClient   = 20
+	maxDownloadsPerClient = 75
 )
 
 var expiryOptions = map[int64]bool{3600: true, 86400: true, 604800: true}
@@ -62,6 +68,8 @@ type files struct {
 
 	// transfers maps the hash of a download token to its running transfer.
 	transfers sync.Map
+	// uploads and downloads count each client's transfers in progress.
+	uploads, downloads *inProgress
 }
 
 type createRequest struct {
@@ -164,6 +172,12 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body size differs from the declared size")
 		return
 	}
+	done, ok := h.uploads.start(bucketFrom(r.Context()))
+	if !ok {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many uploads in progress")
+		return
+	}
+	defer done()
 	if !h.store.Claim(f.ID) {
 		writeError(w, http.StatusConflict, "conflict", "an upload is already in progress")
 		return
@@ -364,6 +378,12 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	if !h.tokenValid(w, r, id, tokenHash) {
 		return
 	}
+	done, ok := h.downloads.start(bucketFrom(r.Context()))
+	if !ok {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many downloads in progress")
+		return
+	}
+	defer done()
 	ranged := r.Header.Get("Range")
 	start, ok := rangeStart(ranged, f.SizeBytes)
 	if !ok {
@@ -398,7 +418,6 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 	_, err = io.CopyN(t, rc, f.SizeBytes-start-1)
 	if err == nil {
-		t.extend()
 		err = flushError(w)
 	}
 	if err != nil {
@@ -451,13 +470,14 @@ func flushError(w http.ResponseWriter) error {
 	}
 }
 
-// transfer is a content download in progress. Each write has transferGrace,
-// and none goes past maxTransferTime from the start. Deadlines are
-// wall-clock, hence time.Now.
+// transfer is a content download in progress. Its writes have transferGrace
+// from the start and again after each progressBytes, and none goes past
+// maxTransferTime from the start. Deadlines are wall-clock, hence time.Now.
 type transfer struct {
-	w    http.ResponseWriter
-	stop time.Time
-	done chan struct{} // closed when the handler returns
+	w     http.ResponseWriter
+	stop  time.Time
+	moved int           // bytes written since the deadline was extended
+	done  chan struct{} // closed when the handler returns
 
 	mu sync.Mutex
 	rc *http.ResponseController // nil once the transfer has ended or returned
@@ -473,11 +493,15 @@ func newTransfer(w http.ResponseWriter) *transfer {
 }
 
 func (t *transfer) Write(p []byte) (int, error) {
-	t.extend()
-	return t.w.Write(p)
+	n, err := t.w.Write(p)
+	if t.moved += n; t.moved >= progressBytes {
+		t.moved = 0
+		t.extend()
+	}
+	return n, err
 }
 
-// extend gives the next write transferGrace, unless the transfer has ended.
+// extend gives the writes transferGrace more, unless the transfer has ended.
 func (t *transfer) extend() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -623,30 +647,40 @@ func (h *files) lookupError(w http.ResponseWriter, r *http.Request, what string,
 	internalError(w, h.log, what, err)
 }
 
-// uploadBody reads an upload's body. Each read has transferGrace, and none
-// goes past the end of the time the upload has; the response may take
-// transferGrace more. It remembers whether the body itself failed, so a
-// storage error is not reported as the client's fault. Deadlines are
-// wall-clock, hence time.Now.
+// uploadBody reads an upload's body. It has transferGrace from the start and
+// again after each progressBytes, and none goes past the end of the time the
+// upload has; the response may take transferGrace more. It remembers whether
+// the body itself failed, so a storage error is not reported as the client's
+// fault. Deadlines are wall-clock, hence time.Now.
 type uploadBody struct {
 	r     io.Reader
 	rc    *http.ResponseController
 	end   time.Time
+	moved int // bytes read since the deadline was extended
 	err   error
-	atEnd bool // whether the latest read had until end
+	atEnd bool // whether the deadline is end
 }
 
 func newUploadBody(w http.ResponseWriter, r io.Reader, limit time.Duration) *uploadBody {
 	b := &uploadBody{r: r, rc: http.NewResponseController(w), end: time.Now().Add(limit)}
 	_ = b.rc.SetWriteDeadline(b.end.Add(transferGrace))
+	b.extend()
 	return b
 }
 
-func (b *uploadBody) Read(p []byte) (int, error) {
+// extend gives the body transferGrace more, up to end.
+func (b *uploadBody) extend() {
 	left := time.Until(b.end)
 	b.atEnd = left <= transferGrace
 	_ = b.rc.SetReadDeadline(time.Now().Add(min(transferGrace, left)))
+}
+
+func (b *uploadBody) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
+	if b.moved += n; b.moved >= progressBytes {
+		b.moved = 0
+		b.extend()
+	}
 	if err != nil && err != io.EOF {
 		b.err = err
 	}

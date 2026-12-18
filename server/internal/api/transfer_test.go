@@ -3,14 +3,18 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/sHyanorn/vault-share/server/internal/blob"
 )
 
 // A transfer is cut off when it stalls, not when it is slow (D014). The
@@ -78,30 +82,177 @@ func TestSlowUploadCompletes(t *testing.T) {
 	}
 }
 
-func TestStalledUploadIsCut(t *testing.T) {
+func TestTrickleUploadIsCut(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	sh := e.create(1000, 1, 3600)
 	conn, answers := rawUpload(t, e, sh)
 
-	// One byte, and the next would follow 70 s later.
+	// A byte every 10 s: no whole record arrives within a minute.
 	began := time.Now()
-	if _, err := conn.Write(sh.content[:1]); err != nil {
-		t.Fatal(err)
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for sent := 0; time.Since(began) < transferGrace+20*time.Second; sent++ {
+		_, _ = conn.Write(sh.content[sent : sent+1])
+		select {
+		case a := <-answers:
+			if a.status != http.StatusBadRequest || a.code != "stalled" {
+				t.Errorf("trickling upload: %d %s, want 400 stalled", a.status, a.code)
+			}
+			if waited := a.at.Sub(began); waited < transferGrace || waited > transferGrace+15*time.Second {
+				t.Errorf("trickling upload cut after %v, want the first minute without a record", waited)
+			}
+			if e.blobExists(sh.id) {
+				t.Error("partial content kept")
+			}
+			return
+		case <-tick.C:
+		}
 	}
+	t.Fatalf("an upload sending a byte every 10 s still ran after %v", time.Since(began).Round(time.Second))
+}
+
+// putSignal reports on started each time an upload reaches the store.
+type putSignal struct {
+	blob.Store
+	started chan struct{}
+}
+
+func (p putSignal) Put(ctx context.Context, id string, size int64, r io.Reader) error {
+	p.started <- struct{}{}
+	return p.Store.Put(ctx, id, size, r)
+}
+
+func TestUploadsInProgressPerClient(t *testing.T) {
+	started := make(chan struct{}, maxUploadsPerClient+2)
+	e := newEnvWith(t, func(o *Options) { o.Blobs = putSignal{o.Blobs, started} })
+
+	// Uploads that have sent half their body and wait for the rest.
+	type held struct {
+		sh      share
+		conn    net.Conn
+		answers <-chan answer
+	}
+	var uploads []held
+	for range maxUploadsPerClient {
+		sh := e.create(1000, 1, 3600)
+		conn, answers := rawUpload(t, e, sh)
+		_, _ = conn.Write(sh.content[:500])
+		<-started
+		uploads = append(uploads, held{sh, conn, answers})
+	}
+
+	next := e.create(1000, 1, 3600)
+	if status, body := e.request(http.MethodPut, "/api/v1/files/"+next.id+"/content", next.content,
+		map[string]string{"Authorization": "Bearer " + next.owner}, nil); status != http.StatusTooManyRequests || !bytes.Contains(body, []byte(`"rate_limited"`)) {
+		t.Fatalf("upload past %d in progress: %d %s, want 429 rate_limited", maxUploadsPerClient, status, body)
+	}
+
+	first := uploads[0]
+	_, _ = first.conn.Write(first.sh.content[500:])
+	if a := <-first.answers; a.status != http.StatusNoContent {
+		t.Fatalf("held upload: %d %s", a.status, a.code)
+	}
+	if status := e.upload(next, next.owner, next.content); status != http.StatusNoContent {
+		t.Errorf("upload once one has ended: %d, want 204", status)
+	}
+}
+
+// heldReads reports each content download on opened and holds it at its
+// first read until a value arrives on release, or the test ends.
+type heldReads struct {
+	blob.Store
+	opened  chan struct{}
+	release chan struct{}
+	done    chan struct{}
+}
+
+func (g *heldReads) Open(ctx context.Context, id string) (io.ReadCloser, error) {
+	rc, err := g.Store.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	g.opened <- struct{}{}
+	return &heldRead{ReadCloser: rc, g: g}, nil
+}
+
+type heldRead struct {
+	io.ReadCloser
+	g      *heldReads
+	passed bool
+}
+
+func (r *heldRead) Read(p []byte) (int, error) {
+	if !r.passed {
+		select {
+		case <-r.g.release:
+		case <-r.g.done:
+		}
+		r.passed = true
+	}
+	return r.ReadCloser.Read(p)
+}
+
+func TestDownloadsInProgressPerClient(t *testing.T) {
+	gate := &heldReads{opened: make(chan struct{}, maxDownloadsPerClient+2),
+		release: make(chan struct{}), done: make(chan struct{})}
+	e := newEnvWith(t, func(o *Options) {
+		gate.Store = o.Blobs
+		o.Blobs = gate
+	})
+	releaseAll := sync.OnceFunc(func() { close(gate.done) })
+	defer releaseAll()
+	sh := e.shared(100, maxDownloads, 3600)
+	token := func() string {
+		dl, status := e.token(sh)
+		if status != http.StatusOK {
+			t.Fatalf("token: %d", status)
+		}
+		return dl.Token
+	}
+
+	type result struct {
+		status int
+		body   []byte
+	}
+	fetch := func(token string, results chan<- result) {
+		go func() {
+			status, body, _ := e.content(sh.id, token)
+			results <- result{status, body}
+		}()
+	}
+	held := make(chan result, maxDownloadsPerClient)
+	for range maxDownloadsPerClient {
+		fetch(token(), held)
+		<-gate.opened
+	}
+
+	extra := token()
+	refused := make(chan result, 1)
+	fetch(extra, refused)
 	select {
-	case a := <-answers:
-		if a.status != http.StatusBadRequest || a.code != "stalled" {
-			t.Errorf("stalled upload: %d %s, want 400 stalled", a.status, a.code)
+	case r := <-refused:
+		if r.status != http.StatusTooManyRequests || !bytes.Contains(r.body, []byte(`"rate_limited"`)) {
+			t.Fatalf("download past %d in progress: %d %s, want 429 rate_limited", maxDownloadsPerClient, r.status, r.body)
 		}
-		if waited := a.at.Sub(began); waited < transferGrace {
-			t.Errorf("stalled upload cut after %v, before the grace of %v", waited, transferGrace)
-		}
-	case <-time.After(70 * time.Second):
-		t.Fatal("an upload that sent nothing for 70 s was not cut")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("download past %d in progress was not refused", maxDownloadsPerClient)
 	}
-	if e.blobExists(sh.id) {
-		t.Error("partial content kept")
+
+	gate.release <- struct{}{}
+	if r := <-held; r.status != http.StatusOK || !bytes.Equal(r.body, sh.content) {
+		t.Fatalf("held download: %d, %d bytes", r.status, len(r.body))
+	}
+	again := make(chan result, 1)
+	fetch(extra, again)
+	select {
+	case <-gate.opened:
+	case r := <-again:
+		t.Fatalf("download once one has ended: %d %s", r.status, r.body)
+	}
+	releaseAll()
+	if r := <-again; r.status != http.StatusOK || !bytes.Equal(r.body, sh.content) {
+		t.Errorf("download once one has ended: %d, %d bytes; want 200 and the content", r.status, len(r.body))
 	}
 }
 

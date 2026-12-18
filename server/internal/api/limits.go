@@ -157,6 +157,35 @@ func (s *limiterSet) take(key string, n int64) (refund func(), ok bool) {
 	return func() { r.CancelAt(now) }, true
 }
 
+// inProgress counts each client's transfers of one direction in progress.
+type inProgress struct {
+	mu    sync.Mutex
+	count map[string]int
+	limit int
+}
+
+func newInProgress(limit int) *inProgress {
+	return &inProgress{count: map[string]int{}, limit: limit}
+}
+
+// start counts a transfer for key unless key already has limit of them, and
+// returns the function that counts it out.
+func (p *inProgress) start(key string) (done func(), ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.count[key] >= p.limit {
+		return nil, false
+	}
+	p.count[key]++
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.count[key]--; p.count[key] == 0 {
+			delete(p.count, key)
+		}
+	}, true
+}
+
 // rateLimit answers 429 once the client's bucket is empty.
 func rateLimit(set *limiterSet) func(http.Handler) http.Handler {
 	retryAfter := strconv.Itoa(int(max(1, time.Duration(float64(time.Second)/float64(set.limit)).Seconds())))
