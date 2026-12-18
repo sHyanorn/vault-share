@@ -360,3 +360,30 @@ func TestLastByteWaitsForTheTokenToBeSpent(t *testing.T) {
 		t.Error("the whole content arrived before the token was spent and the file burned")
 	}
 }
+
+// A token that was never issued gets no longer deadline than any other
+// request, here one that announces a body it never sends.
+func TestUnknownTokenKeepsTheReadTimeout(t *testing.T) {
+	e := newEnv(t)
+	srv := httptest.NewUnstartedServer(e.srv.Config.Handler)
+	srv.Config.ReadTimeout = time.Second
+	srv.Start()
+	t.Cleanup(srv.Close)
+	sh := e.shared(resumeSize, 1, 3600)
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	token := encoding.EncodeToString(randomBytes(tokenBytes))
+	fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\nContent-Length: 1000\r\n\r\n", sh.id, token, testHost)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("unknown token: no answer within 10 s, with a read timeout of 1 s: %v", err)
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown token: %d, want 404", resp.StatusCode)
+	}
+}

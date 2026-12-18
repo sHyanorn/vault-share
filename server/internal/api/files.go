@@ -327,10 +327,14 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		h.lookupError(w, r, "load file", err)
 		return
 	}
+	// Only a valid token gets the deadlines of a transfer.
+	tokenHash := hashToken(token)
+	if !h.tokenValid(w, r, id, tokenHash) {
+		return
+	}
 	extendDeadlines(w, f.SizeBytes)
 	// One transfer per token: a new request comes from the token's holder, so
 	// it ends the transfer still running and waits for it to stop (D014).
-	tokenHash := hashToken(token)
 	t := &transfer{w: w, done: make(chan struct{})}
 	if prev, running := h.transfers.Swap(string(tokenHash), t); running {
 		prev.(*transfer).end()
@@ -343,13 +347,8 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		h.transfers.CompareAndDelete(string(tokenHash), t)
 		close(t.done)
 	}()
-	valid, err := h.store.DownloadTokenValid(ctx, id, tokenHash, h.now())
-	if err != nil {
-		internalError(w, h.log, "check download token", err)
-		return
-	}
-	if !valid {
-		notFound(w, r)
+	// The transfer that ended may have spent the token.
+	if !h.tokenValid(w, r, id, tokenHash) {
 		return
 	}
 	ranged := r.Header.Get("Range")
@@ -407,6 +406,19 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, rc); err != nil {
 		h.log.Debug("download interrupted", "id", id, "err", err)
 	}
+}
+
+// tokenValid answers 404 unless the download token can fetch the file now.
+func (h *files) tokenValid(w http.ResponseWriter, r *http.Request, id string, tokenHash []byte) bool {
+	valid, err := h.store.DownloadTokenValid(r.Context(), id, tokenHash, h.now())
+	if err != nil {
+		internalError(w, h.log, "check download token", err)
+		return false
+	}
+	if !valid {
+		notFound(w, r)
+	}
+	return valid
 }
 
 // flushError flushes w and returns the write error, which
