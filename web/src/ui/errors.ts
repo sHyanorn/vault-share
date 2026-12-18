@@ -26,6 +26,12 @@ const byCode: Record<Task, Record<string, string>> = {
     too_large: 'This file is larger than the limit.',
     capacity: 'The service is full right now. Try again later.',
     rate_limited: 'Too many uploads from your network. Try again later.',
+    stalled:
+      'No data reached the server for a minute, so the upload stopped. Nothing was shared.',
+    time_limit:
+      'The upload took longer than 3 hours, the most the server allows. Nothing was shared.',
+    expired:
+      'The share expired before the upload finished. Choose a longer expiry.',
     network: unreachable,
   },
   download: {},
