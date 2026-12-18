@@ -165,7 +165,8 @@ export async function openShare(
 /**
  * Takes one download and streams the file into the sink. onGranted reports
  * the downloads left once the count is spent, which happens before any byte
- * arrives; a failure after that point cannot be retried for free.
+ * arrives. The transfer survives one network error; a failure beyond that
+ * cannot be retried for free.
  */
 export async function downloadShare(
   info: ShareInfo,

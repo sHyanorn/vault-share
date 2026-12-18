@@ -71,12 +71,55 @@ export function requestDownload(
   })
 }
 
+/**
+ * Streams the ciphertext. The token stays valid until a transfer has sent the
+ * whole content (D014), so after a network error, of the request or of the
+ * body, the stream asks once more for the bytes it has not delivered.
+ */
 export async function downloadContent(
   id: string,
   token: string,
 ): Promise<ReadableStream<Uint8Array>> {
-  const res = await fetch(`${base}/files/${id}/content?token=${token}`)
-  if (!res.ok) throw new ApiError(res.status, errorCode(await res.text()))
+  let received = 0
+  let retried = false
+  const retry = async (error: unknown) => {
+    if (retried || !(error instanceof TypeError)) throw error
+    retried = true
+    return (await fetchContent(id, token, received)).getReader()
+  }
+  let reader = await fetchContent(id, token, 0).then(
+    (body) => body.getReader(),
+    retry,
+  )
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await reader.read().catch(async (error: unknown) => {
+        reader = await retry(error)
+        return reader.read()
+      })
+      if (next.done) {
+        controller.close()
+        return
+      }
+      received += next.value.length
+      controller.enqueue(next.value)
+    },
+    cancel: (reason) => reader.cancel(reason),
+  })
+}
+
+/** Fetches the ciphertext from byte from on. */
+async function fetchContent(
+  id: string,
+  token: string,
+  from: number,
+): Promise<ReadableStream<Uint8Array>> {
+  const res = await fetch(
+    `${base}/files/${id}/content?token=${token}`,
+    from > 0 ? { headers: { Range: `bytes=${from}-` } } : undefined,
+  )
+  if (res.status !== (from > 0 ? 206 : 200))
+    throw new ApiError(res.status, errorCode(await res.text()))
   if (!res.body) throw new ApiError(0, 'no_body')
   return res.body
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collect } from '../crypto/testutil.ts'
+import { decryptStream, deriveKeys, encryptStream } from '../crypto/index.ts'
+import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
 import { createFile, deleteFile, downloadContent, getMeta } from './api.ts'
 
@@ -84,5 +85,85 @@ describe('api client', () => {
     )
     const body = await downloadContent('x', 'tok')
     expect(await collect(body)).toEqual(new Uint8Array([1, 2, 3]))
+  })
+})
+
+/** A body that delivers bytes up to at and then fails as a dropped connection does. */
+function cutBody(bytes: Uint8Array, at: number) {
+  let sent = false
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent) controller.error(new TypeError('network error'))
+      else controller.enqueue(bytes.slice(0, at))
+      sent = true
+    },
+  })
+}
+
+async function encrypted(size: number) {
+  const keys = await deriveKeys(randomBytes(16))
+  const plaintext = randomBytes(size)
+  const ciphertext = await collect(
+    encryptStream(streamOf(plaintext), keys.fileKey),
+  )
+  return { keys, plaintext, ciphertext }
+}
+
+describe('downloadContent after a network error', () => {
+  it('asks once for the rest, and the joined stream decrypts', async () => {
+    const { keys, plaintext, ciphertext } = await encrypted(200_000)
+    const half = Math.floor(ciphertext.length / 2)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(cutBody(ciphertext, half)))
+      .mockResolvedValueOnce(
+        new Response(ciphertext.slice(half), { status: 206 }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const body = await downloadContent('x', 'tok')
+    expect(await collect(decryptStream(body, keys.fileKey))).toEqual(plaintext)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(url).toBe('/api/v1/files/x/content?token=tok')
+    expect(init.headers).toEqual({ Range: `bytes=${half}-` })
+  })
+
+  it('sends the request once more when it fails before an answer', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])))
+    vi.stubGlobal('fetch', fetchMock)
+    const body = await downloadContent('x', 'tok')
+    expect(await collect(body)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives up after a second network error or a refusal', async () => {
+    const bytes = randomBytes(1000)
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
+        .mockResolvedValueOnce(
+          new Response(cutBody(bytes.slice(400), 300), { status: 206 }),
+        ),
+    )
+    await expect(
+      collect(await downloadContent('x', 'tok')),
+    ).rejects.toBeInstanceOf(TypeError)
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
+        .mockResolvedValueOnce(
+          respond(404, { error: { code: 'not_found', message: 'not found' } }),
+        ),
+    )
+    await expect(
+      collect(await downloadContent('x', 'tok')),
+    ).rejects.toMatchObject({ status: 404 })
   })
 })
