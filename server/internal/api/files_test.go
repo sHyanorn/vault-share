@@ -432,7 +432,7 @@ func TestChallengeRules(t *testing.T) {
 
 func TestDownloadTokenRules(t *testing.T) {
 	e := newEnv(t)
-	sh := e.shared(100, 10, 3600)
+	sh := e.shared(100, 10, 86400)
 	other := e.shared(100, 10, 3600)
 
 	dl, status := e.token(sh)
@@ -452,7 +452,7 @@ func TestDownloadTokenRules(t *testing.T) {
 		t.Errorf("token reused: %d", status)
 	}
 	dl, _ = e.token(sh)
-	e.advance(downloadTokenTTL + transferTime(100) + time.Second)
+	e.advance(downloadTokenTTL + maxTransferTime + time.Second)
 	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
 		t.Errorf("expired token: %d", status)
 	}

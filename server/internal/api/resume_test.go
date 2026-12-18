@@ -256,8 +256,16 @@ func TestCutDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
 		t.Fatal("content removed while its cut transfer could still resume")
 	}
 
-	// Past the token's validity: 5 minutes and the longest transfer of the file.
-	e.advance(downloadTokenTTL + 2*transferGrace + resumeSize/minTransferRate*time.Second + time.Second)
+	// The token is valid for 5 minutes and the longest a transfer may run.
+	e.advance(downloadTokenTTL + maxTransferTime - time.Second)
+	if err := e.job.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !e.blobExists(sh.id) {
+		t.Fatal("content removed while its cut transfer could still resume")
+	}
+
+	e.advance(2 * time.Second)
 	if err := e.job.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
