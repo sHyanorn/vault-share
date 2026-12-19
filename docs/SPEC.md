@@ -164,7 +164,7 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | GET | `/api/v1/files/{id}/meta` | Return the encrypted metadata and an auth challenge |
 | POST | `/api/v1/files/{id}/download` | Submit the challenge signature; returns a download token |
 | GET | `/api/v1/files/{id}/content?token=` | Stream the ciphertext download; `Range: bytes=N-` resumes a transfer that was cut off (206) |
-| DELETE | `/api/v1/files/{id}/content?token=` | Confirm that the download arrived whole: spends the token and, after the last permitted download, removes the file |
+| DELETE | `/api/v1/files/{id}/content?token=` | Confirm that the download arrived whole: spends the token and, after the last permitted download, removes the file unless another download token is pending |
 | DELETE | `/api/v1/files/{id}` | Delete using the delete token |
 | POST | `/api/v1/account` | Sign up with a username, the browser's salt, the auth secret and the sealed account key; starts a session |
 | POST | `/api/v1/account/salt` | The salt to derive with; a username without an account gets a stable one of its own |

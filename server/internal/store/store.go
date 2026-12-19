@@ -271,10 +271,10 @@ func (s *Store) DeleteIfBurned(ctx context.Context, id string, now time.Time) (b
 }
 
 // GrantDownload takes one download from a live file and stores the token
-// that redeems it, in one transaction. A file whose count reaches zero
+// that fetches it, in one transaction. A file whose count reaches zero
 // therefore always has its token pending, so DeleteIfBurned and Purgeable
-// leave it until that download is done; and concurrent callers can never
-// take more downloads than allowed. It returns the remaining count and
+// leave it until that download is confirmed or its token expires; and
+// concurrent callers can never take more downloads than allowed. It returns the remaining count and
 // whether a download was granted.
 func (s *Store) GrantDownload(ctx context.Context, fileID string, tokenHash []byte, now, tokenExpires time.Time) (int64, bool, error) {
 	var left int64

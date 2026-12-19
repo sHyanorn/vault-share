@@ -342,10 +342,12 @@ func (h *files) download(w http.ResponseWriter, r *http.Request) {
 // content streams the ciphertext for a download token, from the start or,
 // for a transfer that was cut off, from the byte that `Range: bytes=N-` names.
 // A token that is not valid costs no storage request, and a token serves one
-// transfer at a time. The content is opened while the token is pending, so no
-// purge can take the bytes from it. A transfer spends nothing: bytes the
-// server has sent may still be lost in flight, so the token serves until its
-// holder confirms the download (received) or it expires (D014).
+// transfer at a time. The token is checked again just before the content is
+// opened; a confirmation or an expiry in between leaves the open nothing to
+// find, which answers 404, or a reader that still delivers the whole content
+// to the token's holder. A transfer spends nothing: bytes the server has sent
+// may still be lost in flight, so the token serves until its holder confirms
+// the download (received) or it expires (D014).
 func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, ok := decodeFixed(r.URL.Query().Get("token"), tokenBytes)

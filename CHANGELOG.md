@@ -62,7 +62,7 @@ The release carries a new client-manifest.json and its attestation, as described
 
 ### Remaining
 
-A connection that breaks while about the last 4 MiB or more of a download are in flight spends its token although the recipient lacks the end of the file, so a one-download link to a file of 4 MiB or less is lost by any cut after its first 64 KiB (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). The 429 for too many transfers in progress carries no Retry-After header, unlike the 429 of the request budgets (75e92ec). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
+A connection that breaks while about the last 4 MiB or more of a download are in flight spends its token although the recipient lacks the end of the file, so a one-download link to a file of 4 MiB or less is lost by any cut once its transfer has started (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). The 429 for too many transfers in progress carries no Retry-After header, unlike the 429 of the request budgets (75e92ec). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
 
 ## [1.0.1] - 2026-11-22
 

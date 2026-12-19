@@ -82,7 +82,7 @@ A share needs no account. Access to it rests on three secrets:
 Every operation must demand the right secret and tell nothing to anyone without it. Requests made through someone else's browser must be refused.
 
 **Controls**:
-- **Secrets**: `ownerFile` compares the SHA-256 of the bearer token with `hmac.Equal`. `download` verifies an HMAC over a server challenge, and `content` spends a one-time token bound to the file.
+- **Secrets**: `ownerFile` compares the SHA-256 of the bearer token with `hmac.Equal`. `download` verifies an HMAC over a server challenge and issues a token bound to the file, which `content` serves one transfer at a time until `DELETE /api/v1/files/{id}/content` confirms the download or the token expires (D014).
 - **Uniform 404**: every lookup, token and signature failure gives the same 404 (D004).
 - **Paths**: ids are validated before any path is built, and static files are served through `os.Root`.
 - **Other origins**: the server sends no CORS headers. API requests that Fetch Metadata marks as cross-site are refused for every method, and the API answers only for its own host (D022).
