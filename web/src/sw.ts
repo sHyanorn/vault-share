@@ -8,9 +8,28 @@
 declare const self: ServiceWorkerGlobalScope
 
 const downloads = new Map<string, Response>()
+/** One promise for each download in progress, settled once its stream has ended. */
+const running = new Set<Promise<void>>()
+let pinged!: () => void
+let nextPing = new Promise<void>((resolve) => (pinged = resolve))
+
+/**
+ * Keeps this worker running, and a newer one waiting, until `done` settles.
+ * Chromium stops a worker once one of its events has lasted 5 minutes, so
+ * each event lasts only until the page's next ping, whose event takes over.
+ */
+function hold(event: ExtendableEvent, done: Promise<unknown>) {
+  event.waitUntil(Promise.race([done, nextPing]))
+}
 
 self.addEventListener('message', (event) => {
-  // The page also sends pings, which only keep this worker running.
+  if (event.data === 'ping') {
+    const previous = pinged
+    nextPing = new Promise((resolve) => (pinged = resolve))
+    previous()
+    hold(event, Promise.all(running))
+    return
+  }
   const { id, name } = (event.data ?? {}) as { id?: unknown; name?: unknown }
   const [port] = event.ports
   if (typeof id !== 'string' || typeof name !== 'string' || !port) return
@@ -23,6 +42,7 @@ self.addEventListener('message', (event) => {
     settled = true
     answer = undefined
     downloads.delete(id)
+    running.delete(ended)
     end()
   }
   const body = new ReadableStream<Uint8Array>(
@@ -80,10 +100,11 @@ self.addEventListener('message', (event) => {
       },
     }),
   )
-  // Keeps this worker running until the stream has ended: a browser may
-  // otherwise stop it before the request for /dl/<id> arrives, and with it
-  // the stream, and the download would never end.
-  event.waitUntil(ended)
+  // A browser may otherwise stop this worker before the request for
+  // /dl/<id> arrives, and with it the stream, and the download would never
+  // end.
+  running.add(ended)
+  hold(event, ended)
   port.postMessage('ready')
 })
 

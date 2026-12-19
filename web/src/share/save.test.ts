@@ -110,3 +110,89 @@ describe('download sink', () => {
     expect(anchor.click).not.toHaveBeenCalled()
   })
 })
+
+describe('stream sink', () => {
+  /** A service worker that opens each download it is sent at once. */
+  class FakeWorker extends EventTarget {
+    opened: string[] = []
+    state: ServiceWorkerState
+    constructor(state: ServiceWorkerState) {
+      super()
+      this.state = state
+    }
+    postMessage(data: unknown, transfer: MessagePort[] = []) {
+      const { name } = (data ?? {}) as { name?: string }
+      if (!name) return
+      this.opened.push(name)
+      transfer[0]!.postMessage('ready')
+    }
+    become(state: ServiceWorkerState) {
+      this.state = state
+      this.dispatchEvent(new Event('statechange'))
+    }
+  }
+
+  /** A browser without a save dialog whose /dl/ registrations come in turn. */
+  function stubBrowser(...registrations: object[]) {
+    const register = vi.fn(async () => registrations.shift()!)
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('document', {
+      createElement: () => ({ remove() {} }),
+      body: { append() {} },
+    })
+    vi.stubGlobal('navigator', {
+      serviceWorker: { register },
+      locks: { request: (_: string, held: () => unknown) => held() },
+    })
+    return register
+  }
+
+  function registration(worker: FakeWorker, older?: FakeWorker) {
+    return {
+      update: async () => {},
+      active: older ?? worker,
+      waiting: older ? worker : null,
+      installing: null,
+    }
+  }
+
+  it('takes the Blob in a browser without Web Locks', async () => {
+    const register = stubBrowser(registration(new FakeWorker('activated')))
+    vi.stubGlobal('navigator', { serviceWorker: { register } })
+    vi.stubGlobal('document', { createElement: () => ({}) })
+    const sink = await chooseSink('a.bin')
+    expect(sink?.kind).toBe('download')
+    expect(register).not.toHaveBeenCalled()
+  })
+
+  it('says when the download waits for one in progress to finish', async () => {
+    const newer = new FakeWorker('installed')
+    stubBrowser(registration(newer, new FakeWorker('activated')))
+    const onWait = vi.fn()
+    const chosen = chooseSink('a.bin', onWait)
+    await vi.waitFor(() => expect(onWait).toHaveBeenCalled())
+    newer.become('activated')
+    expect((await chosen)?.kind).toBe('stream')
+    expect(newer.opened).toEqual(['a.bin'])
+  })
+
+  it('fails the download when its worker is replaced', async () => {
+    const worker = new FakeWorker('activated')
+    stubBrowser(registration(worker))
+    const sink = await chooseSink('a.bin')
+    const consumed = sink!.consume(streamOf([1, 2, 3]))
+    worker.become('redundant')
+    await expect(consumed).rejects.toThrow(TypeError)
+  })
+
+  it('looks up the worker afresh for each download', async () => {
+    const first = new FakeWorker('activated')
+    const second = new FakeWorker('activated')
+    stubBrowser(registration(first), registration(second))
+    await chooseSink('a.bin')
+    first.become('redundant')
+    await chooseSink('b.bin')
+    expect(first.opened).toEqual(['a.bin'])
+    expect(second.opened).toEqual(['b.bin'])
+  })
+})

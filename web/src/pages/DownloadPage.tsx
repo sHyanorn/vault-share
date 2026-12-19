@@ -20,7 +20,7 @@ type Phase =
   | { kind: 'invalid' }
   | { kind: 'unavailable' }
   | { kind: 'offline' }
-  | { kind: 'ready'; info: ShareInfo }
+  | { kind: 'ready'; info: ShareInfo; waiting?: boolean }
   | { kind: 'downloading'; info: ShareInfo; progress: ShareProgress }
   | { kind: 'done'; info: ShareInfo; sink: Sink['kind'] }
   | { kind: 'failed'; info: ShareInfo; message: string; retry: boolean }
@@ -96,8 +96,11 @@ export default function DownloadPage() {
     if (busy.current) return
     busy.current = true
     granted.current = null
+    let sink: Sink | null = null
     try {
-      const sink = await chooseSink(safeFileName(info.name))
+      sink = await chooseSink(safeFileName(info.name), () =>
+        setPhase({ kind: 'ready', info, waiting: true }),
+      )
       if (!sink) return
       setPhase({
         kind: 'downloading',
@@ -124,7 +127,10 @@ export default function DownloadPage() {
         setPhase({
           kind: 'failed',
           info,
-          message: describeError(error, 'download'),
+          message: describeError(
+            error,
+            sink?.kind === 'stream' ? 'stream' : 'download',
+          ),
           retry: granted.current !== 0,
         })
       }
@@ -214,8 +220,14 @@ export default function DownloadPage() {
       return (
         <section key="ready" className="card stack enter">
           <FileHero info={phase.info} />
-          <Button onClick={() => download(phase.info)}>
-            <DownloadIcon /> Download
+          <Button onClick={() => download(phase.info)} disabled={phase.waiting}>
+            {phase.waiting ? (
+              'Waiting for another download in this browser to finish…'
+            ) : (
+              <>
+                <DownloadIcon /> Download
+              </>
+            )}
           </Button>
         </section>
       )
