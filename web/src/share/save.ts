@@ -3,8 +3,12 @@
 // a Blob that is offered as a download at the end.
 
 export interface Sink {
-  /** Where the bytes end up, for the final message. */
-  kind: 'file' | 'download'
+  /**
+   * Where the bytes end up, for the final message: a file, a Blob offered as
+   * a download, or the browser's own download, fed as the file is decrypted,
+   * which may keep part of the file when it fails.
+   */
+  kind: 'file' | 'download' | 'stream'
   /** Consumes the stream; on error no file is saved as complete. */
   consume(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<void>
   /** Gives up before anything was written. */
@@ -20,11 +24,15 @@ interface SaveFilePickerWindow {
 /**
  * Returns null when the person dismissed the save dialog. The file is opened
  * for writing here, before any download is spent, so a target that cannot
- * be written falls back to a download instead of failing later.
+ * be written falls back to a download instead of failing later. onWait is
+ * called while the download waits for another in this browser to finish.
  */
-export async function chooseSink(name: string): Promise<Sink | null> {
+export async function chooseSink(
+  name: string,
+  onWait: () => void = () => {},
+): Promise<Sink | null> {
   const picker = (window as SaveFilePickerWindow).showSaveFilePicker
-  if (!picker) return downloadSink(name)
+  if (!picker) return downloadSink(name, onWait)
   let writable: WritableStream<Uint8Array>
   try {
     const handle = await picker({ suggestedName: name })
@@ -32,7 +40,7 @@ export async function chooseSink(name: string): Promise<Sink | null> {
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError')
       return null
-    return downloadSink(name)
+    return downloadSink(name, onWait)
   }
   return {
     kind: 'file',
@@ -46,41 +54,42 @@ export async function chooseSink(name: string): Promise<Sink | null> {
 /**
  * Firefox, which alone has navigator.buildID, takes the Blob: it keeps a
  * large Blob in a temporary file, and can save a streamed download cut short
- * as if whole once it stops an idle worker (D015). So do browsers where the
- * worker cannot start.
+ * as if whole once it stops an idle worker (D015). So do browsers without
+ * Web Locks or crypto.randomUUID, which the worker path needs, and browsers
+ * where the worker cannot start. All of it is settled here, before the
+ * download is spent.
  */
-async function downloadSink(name: string): Promise<Sink> {
-  if ('buildID' in navigator) return blobSink(name)
-  const worker = await downloadWorker().catch(() => null)
-  return worker ? workerSink(worker, name) : blobSink(name)
+async function downloadSink(name: string, onWait: () => void): Promise<Sink> {
+  if (
+    'buildID' in navigator ||
+    !('locks' in navigator) ||
+    !('randomUUID' in crypto)
+  )
+    return blobSink(name)
+  try {
+    return await workerSink(await downloadWorker(onWait), name)
+  } catch {
+    return blobSink(name)
+  }
 }
-
-let registered: Promise<ServiceWorker> | undefined
 
 /**
- * Registers /sw.js for /dl/ at the first download of a page load, and asks
- * the server for a newer one, so a worker the browser kept is never used
- * unchecked.
+ * Registers /sw.js for /dl/ and asks the server for a newer one at each
+ * download, so a worker the browser kept, or one replaced since the last
+ * download, is never used. A newer worker takes over once no download in
+ * this browser is going through the one before it; onWait says so meanwhile.
  */
-function downloadWorker(): Promise<ServiceWorker> {
-  registered ??= (async () => {
-    const registration = await navigator.serviceWorker.register('/sw.js', {
-      scope: '/dl/',
-      updateViaCache: 'none',
-    })
-    await registration.update()
-    // A newer worker takes over once no download in this browser is going
-    // through the one before it.
-    return activated(
-      registration.installing ?? registration.waiting ?? registration.active,
-    )
-  })()
-  return registered
-}
-
-function activated(worker: ServiceWorker | null): Promise<ServiceWorker> {
+async function downloadWorker(onWait: () => void): Promise<ServiceWorker> {
+  const registration = await navigator.serviceWorker.register('/sw.js', {
+    scope: '/dl/',
+    updateViaCache: 'none',
+  })
+  await registration.update()
+  const worker =
+    registration.installing ?? registration.waiting ?? registration.active
   return new Promise((resolve, reject) => {
     const check = () => {
+      if (worker?.state === 'installed' && registration.active) onWait()
       if (worker?.state === 'activated') resolve(worker)
       if (!worker || worker.state === 'redundant')
         reject(new Error('the download worker did not start'))
@@ -91,36 +100,61 @@ function activated(worker: ServiceWorker | null): Promise<ServiceWorker> {
 }
 
 /**
- * Hands the stream to the worker, which offers it to the browser as a
- * download at /dl/<id> (sw.ts). A record goes only when the worker asks for
- * one. The download fails when the stream does, and when the page goes away
- * first: the worker then gets the lock the page held.
+ * Opens a download at /dl/<id> in the worker (sw.ts), before the download is
+ * spent; the browser takes it once consume opens that address in a hidden
+ * frame. A record goes only when the worker asks for one. The download fails
+ * when the stream does, when the page goes away first, as the worker then
+ * gets the lock the page held, and when the worker is replaced or stopped
+ * for good, which a browser can do while a download runs.
  */
-function workerSink(worker: ServiceWorker, name: string): Sink {
+async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
+  const id = crypto.randomUUID()
+  const { port1, port2 } = new MessageChannel()
+  let release!: () => void
+  await new Promise<void>((held) => {
+    void navigator.locks.request(`vault-share/download/${id}`, () => {
+      held()
+      return new Promise<void>((resolve) => (release = resolve))
+    })
+  })
+  let fail: (error: Error) => void = () => {}
+  const watch = () => {
+    if (worker.state === 'redundant')
+      fail(new TypeError('the download worker stopped'))
+  }
+  worker.addEventListener('statechange', watch)
+  const end = () => {
+    worker.removeEventListener('statechange', watch)
+    release()
+    port1.close()
+  }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      fail = reject
+      port1.onmessage = ({ data }) => {
+        if (data === 'ready') resolve()
+      }
+      worker.postMessage({ id, name }, [port2])
+      watch()
+    })
+  } catch (error) {
+    end()
+    throw error
+  }
   return {
-    kind: 'download',
+    kind: 'stream',
     async consume(stream) {
-      const id = crypto.randomUUID()
       const reader = stream.getReader()
-      const { port1, port2 } = new MessageChannel()
-      let release!: () => void
-      await new Promise<void>((held) => {
-        void navigator.locks.request(`vault-share/download/${id}`, () => {
-          held()
-          return new Promise<void>((resolve) => (release = resolve))
-        })
-      })
-      // Browsers stop a worker that has had no event for about 30 seconds.
+      // Each ping keeps the worker running, and a newer one waiting, until
+      // the next (sw.ts).
       const ping = setInterval(() => worker.postMessage('ping'), 10_000)
       const frame = document.createElement('iframe')
       frame.hidden = true
       try {
         await new Promise<void>((resolve, reject) => {
+          fail = reject
           port1.onmessage = async ({ data }) => {
-            if (data === 'ready') {
-              frame.src = `/dl/${id}`
-              document.body.append(frame)
-            } else if (data === 'pull') {
+            if (data === 'pull') {
               try {
                 const { done, value } = await reader.read()
                 if (done) port1.postMessage('done')
@@ -132,20 +166,23 @@ function workerSink(worker: ServiceWorker, name: string): Sink {
             } else if (data === 'closed') {
               resolve()
             } else if (data === 'cancelled') {
-              void reader.cancel()
               reject(new DOMException('cancelled', 'AbortError'))
             }
           }
-          worker.postMessage({ id, name }, [port2])
+          watch()
+          frame.src = `/dl/${id}`
+          document.body.append(frame)
         })
+      } catch (error) {
+        reader.cancel().catch(() => {})
+        throw error
       } finally {
         clearInterval(ping)
-        release()
-        port1.close()
+        end()
         frame.remove()
       }
     },
-    discard: () => Promise.resolve(),
+    discard: async () => end(),
   }
 }
 

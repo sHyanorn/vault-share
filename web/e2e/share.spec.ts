@@ -357,6 +357,28 @@ test('a streamed download falls back to a Blob without a service worker', async 
   await context.close()
 })
 
+// Safari before 15.4 has service workers but neither of these.
+test('a streamed download falls back to a Blob without Web Locks', async ({
+  page,
+  context,
+}) => {
+  const content = randomBytes(200_000)
+  const { link } = await share(page, 'photos.zip', content)
+  await context.addInitScript(() => {
+    delete (Object.getPrototypeOf(navigator) as { locks?: unknown }).locks
+    delete (Object.getPrototypeOf(crypto) as { randomUUID?: unknown })
+      .randomUUID
+  })
+  const recipient = await context.newPage()
+  await recipient.goto(link)
+  const [file] = await Promise.all([
+    recipient.waitForEvent('download'),
+    recipient.getByRole('button', { name: 'Download' }).click(),
+  ])
+  expect(file.url()).toMatch(/^blob:/)
+  expect((await readFile(await file.path())).equals(content)).toBe(true)
+})
+
 test('without streamed request bodies an upload goes up whole', async ({
   page,
   context,
@@ -557,13 +579,16 @@ async function openDamaged(
   await page.goto(link)
 }
 
-async function expectDiscarded(page: Page) {
+/** What follows the cause of a failed streamed download (D015). */
+const kept =
+  'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
+
+async function expectDiscarded(
+  page: Page,
+  message = 'The file could not be decrypted. The download was discarded.',
+) {
   await expect(page.getByText('Download failed')).toBeVisible()
-  await expect(
-    page.getByText(
-      'The file could not be decrypted. The download was discarded.',
-    ),
-  ).toBeVisible()
+  await expect(page.getByText(message)).toBeVisible()
 }
 
 /**
@@ -576,9 +601,11 @@ async function holdContent(page: Page) {
     const allowed = new Promise<number>((resolve) => (allow = resolve))
     const native = globalThis.fetch
     Object.assign(globalThis, { letThrough: allow })
+    let held = false
     globalThis.fetch = async (input, init) => {
       const response = await native(input, init)
-      if (!String(input).includes('/content?')) return response
+      if (held || !String(input).includes('/content?')) return response
+      held = true
       const reader = response.body!.getReader()
       let sent = 0
       const body = new ReadableStream<Uint8Array>({
@@ -619,7 +646,8 @@ async function downloadDamaged(page: Page, browserName: string, name: string) {
   if (browserName !== 'firefox')
     await expect.poll(() => downloads.length, name).toBe(1)
   await letThrough(page)
-  await expectDiscarded(page)
+  if (browserName === 'firefox') await expectDiscarded(page)
+  else await expectDiscarded(page, `The file could not be decrypted. ${kept}`)
   if (browserName === 'firefox') expect(downloads, name).toHaveLength(0)
   else expect(await downloads[0]!.failure(), name).not.toBeNull()
 }
@@ -745,6 +773,38 @@ test('a streamed download fails when its page closes', async ({
   expect(await download.failure()).not.toBeNull()
 })
 
+// Unregistering makes Chromium's worker redundant at once, as a newer one
+// taking over does; WebKit keeps it until the download ends.
+test('a streamed download fails when its service worker is replaced', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'only Chromium replaces it at once')
+  const content = randomBytes(1 << 20)
+  const { link } = await share(page, 'notes.bin', content, { downloads: 2 })
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await holdContent(visit)
+  const [download] = await Promise.all([
+    visit.waitForEvent('download'),
+    visit.getByRole('button', { name: 'Download' }).click(),
+  ])
+  await letThrough(visit, HEADER + 3 * RECORD)
+  await expect(visit.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+  await visit.evaluate(
+    "navigator.serviceWorker.getRegistration('/dl/').then((r) => r.unregister())",
+  )
+  await expectDiscarded(visit, `The connection was interrupted. ${kept}`)
+  expect(await download.failure()).not.toBeNull()
+  // The page asks for the worker afresh, so trying again works.
+  await visit.getByRole('button', { name: 'Try again' }).click()
+  await expect(visit.getByText('Downloaded.')).toBeVisible()
+})
+
 test('a streamed download cancelled in the browser stops the page', async ({
   page,
   context,
@@ -764,7 +824,9 @@ test('a streamed download cancelled in the browser stops the page', async ({
   expect(download.suggestedFilename()).toBe(name)
   await letThrough(visit, HEADER + 3 * RECORD)
   await download.cancel()
-  await expect(visit.getByText('The download was cancelled.')).toBeVisible()
+  await expect(
+    visit.getByText(`The download was cancelled. ${kept}`),
+  ).toBeVisible()
   expect(await download.failure()).not.toBeNull()
 })
 

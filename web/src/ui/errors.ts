@@ -1,7 +1,11 @@
 import { ApiError } from '../http.ts'
 
-/** What the user was doing when a request failed. */
-export type Task = 'account' | 'upload' | 'download' | 'delete'
+/**
+ * What the user was doing when a request failed. A stream is a download the
+ * browser takes as it is decrypted, which may keep part of the file when it
+ * fails (D015).
+ */
+export type Task = 'account' | 'upload' | 'download' | 'stream' | 'delete'
 
 const unreachable = 'The server could not be reached.'
 
@@ -35,6 +39,7 @@ const byCode: Record<Task, Record<string, string>> = {
     network: unreachable,
   },
   download: {},
+  stream: {},
   delete: {},
 }
 
@@ -55,12 +60,20 @@ export function describeError(error: unknown, task: Task): string {
       return 'Something went wrong. Nothing was shared.'
     case 'download':
       if (error instanceof ApiError) return unreachable
-      // The download the service worker streams was cancelled in the browser.
-      if (error instanceof DOMException && error.name === 'AbortError')
-        return 'The download was cancelled.'
       if (error instanceof TypeError)
         return 'The connection was interrupted. The download was discarded.'
       return 'The file could not be decrypted. The download was discarded.'
+    case 'stream': {
+      if (error instanceof ApiError) return unreachable
+      const kept =
+        'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
+      // Cancelled in the browser's list of downloads.
+      if (error instanceof DOMException && error.name === 'AbortError')
+        return `The download was cancelled. ${kept}`
+      if (error instanceof TypeError)
+        return `The connection was interrupted. ${kept}`
+      return `The file could not be decrypted. ${kept}`
+    }
     case 'delete':
       return unreachable
   }

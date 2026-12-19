@@ -13,10 +13,22 @@ describe('describeError', () => {
       expect(describeError(new ApiError(400, code!), 'upload')).toContain(limit)
   })
 
-  it('tells a download cancelled in the browser from a damaged one', () => {
-    expect(
-      describeError(new DOMException('cancelled', 'AbortError'), 'download'),
-    ).toBe('The download was cancelled.')
+  it('says that a failed stream may have left part of the file', () => {
+    const kept =
+      'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
+    const failures = [
+      [
+        new DOMException('cancelled', 'AbortError'),
+        'The download was cancelled.',
+      ],
+      [new TypeError('network error'), 'The connection was interrupted.'],
+      [new Error('bad record'), 'The file could not be decrypted.'],
+    ] as const
+    for (const [error, cause] of failures)
+      expect(describeError(error, 'stream')).toBe(`${cause} ${kept}`)
+    expect(describeError(new ApiError(0, 'network'), 'stream')).toBe(
+      'The server could not be reached.',
+    )
     expect(describeError(new Error('bad record'), 'download')).toBe(
       'The file could not be decrypted. The download was discarded.',
     )
