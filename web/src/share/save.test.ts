@@ -112,19 +112,29 @@ describe('download sink', () => {
 })
 
 describe('stream sink', () => {
-  /** A service worker that opens each download it is sent at once. */
+  /**
+   * A service worker that opens each download it is sent at once, holding
+   * the download's worker lock when it is told to, as sw.ts does.
+   */
   class FakeWorker extends EventTarget {
     opened: string[] = []
     port?: MessagePort
     state: ServiceWorkerState
-    constructor(state: ServiceWorkerState) {
+    locking: boolean
+    lock?: string
+    constructor(state: ServiceWorkerState, locking = false) {
       super()
       this.state = state
+      this.locking = locking
     }
     postMessage(data: unknown, transfer: MessagePort[] = []) {
-      const { name } = (data ?? {}) as { name?: string }
+      const { id, name } = (data ?? {}) as { id?: string; name?: string }
       if (!name) return
       this.opened.push(name)
+      if (this.locking) {
+        this.lock = `vault-share/worker/${id}`
+        held.push(this.lock)
+      }
       this.port = transfer[0]
       this.port!.postMessage('ready')
     }
@@ -132,10 +142,17 @@ describe('stream sink', () => {
       this.state = state
       this.dispatchEvent(new Event('statechange'))
     }
+    /** Stops, which frees the lock it held. */
+    stop() {
+      held = held.filter((name) => name !== this.lock)
+      waiting.get(this.lock!)?.()
+    }
   }
 
-  /** Names of the locks other pages of this browser hold. */
+  /** Names of the locks held in this browser. */
   let held: string[] = []
+  /** Requests for held locks, by name. */
+  const waiting = new Map<string, () => unknown>()
 
   /** A browser without a save dialog whose /dl/ registrations come in turn. */
   function stubBrowser(...registrations: object[]) {
@@ -149,7 +166,8 @@ describe('stream sink', () => {
     vi.stubGlobal('navigator', {
       serviceWorker: { register },
       locks: {
-        request: (_: string, granted: () => unknown) => granted(),
+        request: (name: string, granted: () => unknown) =>
+          held.includes(name) ? waiting.set(name, granted) : granted(),
         query: async () => ({ held: held.map((name) => ({ name })) }),
       },
     })
@@ -191,6 +209,15 @@ describe('stream sink', () => {
     const sink = await chooseSink('a.bin')
     const consumed = sink!.consume(streamOf([1, 2, 3]))
     worker.become('redundant')
+    await expect(consumed).rejects.toThrow(TypeError)
+  })
+
+  it('fails the download when its worker stops', async () => {
+    const worker = new FakeWorker('activated', true)
+    stubBrowser(registration(worker))
+    const sink = await chooseSink('a.bin')
+    const consumed = sink!.consume(streamOf([1, 2, 3]))
+    worker.stop()
     await expect(consumed).rejects.toThrow(TypeError)
   })
 

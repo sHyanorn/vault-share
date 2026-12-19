@@ -78,10 +78,13 @@ self.addEventListener('message', (event) => {
     { highWaterMark: 0 },
   )
   port.onmessage = ({ data }) => answer?.(data)
+  let pageReleased!: () => void
+  const released = new Promise<void>((resolve) => (pageReleased = resolve))
   // The page holds this lock until the stream has ended and the browser
   // frees it when the page goes away, so a download whose page is gone
   // fails instead of ending as if it were whole.
   void navigator.locks.request(`vault-share/download/${id}`, () => {
+    pageReleased()
     if (settled) return
     controller.error(new Error('the page went away'))
     settle()
@@ -105,7 +108,12 @@ self.addEventListener('message', (event) => {
   // end.
   running.add(ended)
   hold(event, ended)
-  port.postMessage('ready')
+  // Held until the page lets go of its own lock; the browser frees it if
+  // this worker stops first, which tells the page (save.ts).
+  void navigator.locks.request(`vault-share/worker/${id}`, () => {
+    port.postMessage('ready')
+    return released
+  })
 })
 
 self.addEventListener('fetch', (event) => {

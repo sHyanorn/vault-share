@@ -884,6 +884,35 @@ test('a streamed download fails when its service worker is replaced', async ({
   await expect(visit.getByText('Downloaded.')).toBeVisible()
 })
 
+// A browser can stop the worker that feeds a download while it runs, as
+// WebKit does when a record reaches a download already cancelled (D015);
+// Chromium stops it here on request.
+test('a streamed download fails when its service worker stops', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'only Chromium stops it on request')
+  const { link } = await share(page, 'notes.bin', randomBytes(1 << 20))
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await holdContent(visit)
+  const [download] = await Promise.all([
+    visit.waitForEvent('download'),
+    visit.getByRole('button', { name: 'Download' }).click(),
+  ])
+  await letThrough(visit, HEADER + 3 * RECORD)
+  await expect(visit.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+  const devtools = await context.newCDPSession(visit)
+  await devtools.send('ServiceWorker.enable')
+  await devtools.send('ServiceWorker.stopAllWorkers')
+  await expectDiscarded(visit, `The connection was interrupted. ${kept}`)
+  expect(await download.failure()).not.toBeNull()
+})
+
 test('a streamed download cancelled in the browser stops the page', async ({
   page,
   context,
@@ -909,23 +938,31 @@ test('a streamed download cancelled in the browser stops the page', async ({
       : name,
   )
   await letThrough(visit, HEADER + 3 * RECORD)
-  // WebKit at times loads the page again by itself once a download that the
-  // service worker feeds is cancelled; the page then starts afresh and
-  // cannot say so. The test navigates no further, so any navigation from
-  // here on is the browser's.
+  // WebKit ends the process of the worker when a record the worker sent
+  // reaches the download after it was cancelled, and loads every page of
+  // that process again (D015). Where that is another page, as the one that
+  // shared the file can be, this page says the download was interrupted;
+  // where it is this page, the page starts afresh and cannot say so. The
+  // test navigates no further, so any navigation from here on is the
+  // browser's.
   let reloaded = ''
   visit.on('framenavigated', (frame) => {
     if (frame === visit.mainFrame()) reloaded ||= frame.url()
   })
   await download.cancel()
   const cancelled = visit.getByText(`The download was cancelled. ${kept}`)
+  const stopped = visit.getByText(`The connection was interrupted. ${kept}`)
   await expect
-    .poll(async () => reloaded !== '' || (await cancelled.isVisible()))
+    .poll(
+      async () => reloaded !== '' || (await cancelled.or(stopped).isVisible()),
+    )
     .toBe(true)
-  if (browserName === 'webkit' && reloaded) {
+  if (browserName === 'webkit' && (reloaded || (await stopped.isVisible()))) {
     test.info().annotations.push({
-      type: 'webkit reload',
-      description: `WebKit loaded ${reloaded} again after the download was cancelled`,
+      type: 'webkit stopped the worker',
+      description: reloaded
+        ? `WebKit loaded ${reloaded} again after the download was cancelled`
+        : 'The page said the download was interrupted',
     })
   } else {
     await expect(cancelled).toBeVisible()
