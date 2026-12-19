@@ -89,6 +89,10 @@ func TestOverlappingLastDownloadsBurnTheFile(t *testing.T) {
 		gate.Store = o.Blobs
 		o.Blobs = gate
 	})
+	// A failure below still lets the first download end, so the server can
+	// close and the test fails at once.
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
 	sh := e.shared(100, 2, 3600)
 	first, status := e.token(sh)
 	if status != http.StatusOK {
@@ -110,7 +114,7 @@ func TestOverlappingLastDownloadsBurnTheFile(t *testing.T) {
 	if status := e.received(sh.id, last.Token); status != http.StatusNoContent {
 		t.Fatalf("last confirmation: %d", status)
 	}
-	close(gate.release)
+	release()
 	if status := <-firstDone; status != http.StatusOK {
 		t.Fatalf("first download: %d", status)
 	}
