@@ -61,9 +61,14 @@ jobs:
           registry=localhost:5000/shyanorn
           for image in vault-share vault-share-caddy; do
             ref=$registry/$image:${GITHUB_REF_NAME#v}
+            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
+            # A tag pushed by an earlier run must already name this build.
+            if skopeo inspect --raw --tls-verify=false "docker://$ref" > pushed.json 2> /dev/null; then
+              digest=sha256:$(sha256sum < pushed.json | cut -d' ' -f1)
+              test "$digest" = "$want" || { echo "$ref already exists as $digest, expected $want"; exit 1; }
+            fi
             skopeo copy --all --preserve-digests --dest-tls-verify=false "oci-archive:$image.tar" "docker://$ref"
             digest=sha256:$(skopeo inspect --raw --tls-verify=false "docker://$ref" | sha256sum | cut -d' ' -f1)
-            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
             test "$digest" = "$want" || { echo "$ref is $digest, built $want"; exit 1; }
           done
       # The client's files come out of the image pulled back by digest, and
@@ -197,9 +202,14 @@ jobs:
           registry=$REGISTRY
           for image in vault-share vault-share-caddy; do
             ref=$registry/$image:${GITHUB_REF_NAME#v}
+            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
+            # A tag pushed by an earlier run must already name this build.
+            if skopeo inspect --raw "docker://$ref" > pushed.json 2> /dev/null; then
+              digest=sha256:$(sha256sum < pushed.json | cut -d' ' -f1)
+              test "$digest" = "$want" || { echo "$ref already exists as $digest, expected $want"; exit 1; }
+            fi
             skopeo copy --all --preserve-digests "oci-archive:$image.tar" "docker://$ref"
             digest=sha256:$(skopeo inspect --raw "docker://$ref" | sha256sum | cut -d' ' -f1)
-            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
             test "$digest" = "$want" || { echo "$ref is $digest, built $want"; exit 1; }
           done
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
