@@ -57,13 +57,12 @@ gh attestation verify "oci://$image" --repo sHyanorn/vault-share \
 Adding `--bundle-from-oci` checks the copy of the attestation stored beside the image in the registry. Before it pushes an image, the release workflow checks that each platform's `/srv/web` holds exactly the files of the release's manifest. To check it again, copy the client out of the image and compare it, from `server/`:
 
 ```bash
-container=$(docker create "$image")
-docker cp "$container:/srv/web" ../image-client
+platform=linux/amd64    # or linux/arm64
+container=$(docker create --platform "$platform" "$image")
+docker cp "$container:/srv/web" "../image-client-${platform#linux/}"
 docker rm "$container"
-go run ./cmd/webcheck verify -manifest ../client-manifest.json -dir ../image-client
+go run ./cmd/webcheck verify -manifest ../client-manifest.json -dir "../image-client-${platform#linux/}"
 ```
-
-`docker create` takes the image of your machine's platform; `--platform linux/arm64` or `linux/amd64` takes the other.
 
 ## Build hashes of v1.0.1
 

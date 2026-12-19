@@ -45,7 +45,7 @@ Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS.
 
 ## Run it
 
-Each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
+From v1.2.0, each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
 
 ```bash
 mkdir vault-share && cd vault-share
