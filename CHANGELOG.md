@@ -38,7 +38,7 @@ Downloads that the network cuts off resume, Chromium streams uploads, several fi
 
 ### Server
 
-- A download token is spent once a transfer has sent the content, instead of before the first byte, so a one-download link cut off by the network is no longer lost. Until then `GET /api/v1/files/{id}/content` with `Range: bytes=N-` resumes the transfer with a 206, any other range answers 416 `invalid_range`, and a new request with the token ends the transfer still running and takes over (2b47797, f531cb7, bbae27a; D014).
+- A download token is spent once a transfer has sent the content, instead of before the first byte, so a one-download link cut off by the network resumes instead of being lost, unless the cut comes while about the last 4 MiB or more are in flight (see Remaining). Until then `GET /api/v1/files/{id}/content` with `Range: bytes=N-` resumes the transfer with a 206, any other range answers 416 `invalid_range`, and a new request with the token ends the transfer still running and takes over (2b47797, f531cb7, bbae27a; D014).
 - A download token is valid for 5 minutes plus 3 hours, up from 5 minutes (2b47797, 8758bd7; D014).
 - A transfer is cut off once a minute passes without a whole 64 KiB record moving, or once it has run 3 hours, enough for 1 GiB at 1 Mbit/s. It used to be cut off at a deadline from its size, which needed an average of 512 KiB/s. An upload also ends when its share expires, and an upload cut off answers 400 with `stalled`, `time_limit` or `expired` (8758bd7, 75e92ec; D014).
 - One client, an IPv4 address or an IPv6 /64, may have 20 uploads and 75 downloads in progress. One more answers 429 `rate_limited`. Both numbers are fixed in the code (75e92ec; D014).
@@ -58,7 +58,7 @@ The release carries a new client-manifest.json and its attestation, as described
 
 ### Remaining
 
-A connection that breaks in the last few MiB of a download can spend its token while the recipient does not hold the whole file (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). The 429 for too many transfers in progress carries no Retry-After header, unlike the 429 of the request budgets (75e92ec). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
+A connection that breaks while about the last 4 MiB or more of a download are in flight spends its token although the recipient lacks the end of the file, so a one-download link to a file of 4 MiB or less is lost by any cut after its first 64 KiB (D014). A streamed upload that fails after its first byte is reported as failed, with no second try (D015). The 429 for too many transfers in progress carries no Retry-After header, unlike the 429 of the request budgets (75e92ec). After a button in the sign-out message is pressed and the message is replaced, no element has keyboard focus, and the browser tests of the session states run in Chromium only. Findings F52 to F55 stay open and F22, F40 and F64 are accepted; see docs/security/FINDINGS.md.
 
 ## [1.0.1] - 2026-11-22
 
