@@ -822,8 +822,9 @@ test('a streamed download cancelled in the browser stops the page', async ({
     visit.getByRole('button', { name: 'Download' }).click(),
   ])
   // WebKit on Linux, as Playwright 1.65 builds it, turns the spaces in the
-  // name of any download into underscores.
-  expect(download.suggestedFilename()).toBe(
+  // name of any download into underscores, and WebKit on macOS gives the
+  // name with its accents decomposed.
+  expect(download.suggestedFilename().normalize()).toBe(
     browserName === 'webkit' && process.platform === 'linux'
       ? name.replaceAll(' ', '_')
       : name,
