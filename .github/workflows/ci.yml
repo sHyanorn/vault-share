@@ -291,10 +291,26 @@ jobs:
           test "$status" = 502 || { echo "status $status"; exit 1; }
           grep -F "\"uri\":\"$path?token=REDACTED\"" caddy.log | grep -qF '"status":502' || { cat caddy.log; exit 1; }
           if grep -F "$token" caddy.log; then exit 1; fi
-      - name: Move the stack to S3
+      # The S3 run starts the images built above from compose.image.yaml, the
+      # file a release attaches, which must run the stack of compose.yaml.
+      - name: Move the stack to S3, on compose.image.yaml
         run: |
+          docker tag "$(docker compose images --quiet vaultd)" vault-share/vaultd:ci
+          docker tag "$(docker compose images --quiet caddy)" vault-share/caddy:ci
           docker compose down --volumes
-          echo "COMPOSE_FILE=compose.yaml:compose.s3.yaml:compose.ci.yaml" >> "$GITHUB_ENV"
+          export VAULTD_IMAGE=vault-share/vaultd:ci CADDY_IMAGE=vault-share/caddy:ci
+          stack() {
+            docker compose -f "$1" config --format json | jq -eS 'del(.services[].build, .services[].image)
+              | del(.services.caddy.volumes[] | select(.target == "/etc/caddy/Caddyfile"))'
+          }
+          stack compose.yaml > build.json
+          stack compose.image.yaml > image.json
+          diff build.json image.json
+          {
+            echo "COMPOSE_FILE=compose.image.yaml:compose.s3.yaml:compose.ci.yaml"
+            echo "VAULTD_IMAGE=$VAULTD_IMAGE"
+            echo "CADDY_IMAGE=$CADDY_IMAGE"
+          } >> "$GITHUB_ENV"
       - name: End-to-end tests on S3
         run: |
           docker compose up --detach --wait

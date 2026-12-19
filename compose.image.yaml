@@ -1,0 +1,52 @@
+# vault-share from the published images, with the settings and hardening of
+# compose.yaml; CI checks that the two stay the same. Each release attaches
+# this file with both images named by version and digest:
+#   docker compose -f compose.image.yaml up -d
+# From a clone, VAULTD_IMAGE and CADDY_IMAGE name the images.
+services:
+  vaultd:
+    image: ${VAULTD_IMAGE}
+    environment:
+      VAULT_BASE_URL: https://${VAULT_DOMAIN:-localhost}
+      VAULT_MAX_FILE_BYTES: ${VAULT_MAX_FILE_BYTES:-1073741824}
+      VAULT_MAX_TOTAL_BYTES: ${VAULT_MAX_TOTAL_BYTES:-21474836480}
+      VAULT_LOG_LEVEL: ${VAULT_LOG_LEVEL:-info}
+      VAULT_SIGNUP: ${VAULT_SIGNUP:-open}
+      VAULT_MAX_ACCOUNTS: ${VAULT_MAX_ACCOUNTS:-10000}
+      VAULT_STORAGE: ${VAULT_STORAGE:-disk}
+      VAULT_S3_ENDPOINT: ${VAULT_S3_ENDPOINT:-}
+      VAULT_S3_REGION: ${VAULT_S3_REGION:-}
+      VAULT_S3_BUCKET: ${VAULT_S3_BUCKET:-}
+      VAULT_S3_ACCESS_KEY_ID: ${VAULT_S3_ACCESS_KEY_ID:-}
+      VAULT_S3_SECRET_ACCESS_KEY: ${VAULT_S3_SECRET_ACCESS_KEY:-}
+      VAULT_S3_PATH_STYLE: ${VAULT_S3_PATH_STYLE:-}
+      # Only Caddy can reach vaultd: its port is not published and the
+      # Compose network is private, so forwarded addresses from it are trusted.
+      VAULT_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fd00::/8
+    volumes:
+      - vault-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  caddy:
+    image: ${CADDY_IMAGE}
+    environment:
+      VAULT_DOMAIN: ${VAULT_DOMAIN:-localhost}
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on: [vaultd]
+    restart: unless-stopped
+
+volumes:
+  vault-data:
+  caddy-data:
+  caddy-config:

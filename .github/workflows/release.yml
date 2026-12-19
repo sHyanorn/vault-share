@@ -1,46 +1,150 @@
 name: release
-# On a v* tag: write the manifest of the web client the Dockerfile builds,
-# attest it through Sigstore with this workflow's identity, and attach both
-# to a draft release. Run by hand, it only writes and checks the manifest.
+# On a v* tag: build the vaultd and Caddy images for amd64 and arm64, write
+# the manifest of the web client in the vaultd image, attest the manifest
+# through Sigstore with this workflow's identity, push both images to GHCR
+# and attest them the same way, and attach the manifest, its attestation and
+# a compose.image.yaml that names the images by digest to a draft release.
+# Run by hand, it builds and checks the same and pushes only to a registry
+# on the runner.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  REGISTRY: ghcr.io/shyanorn
 jobs:
   # The build runs here, with no token that can sign or write.
-  manifest:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      vault-share: ${{ steps.images.outputs.vault-share }}
+      vault-share-caddy: ${{ steps.images.outputs.vault-share-caddy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      # The client's files come out of the image, and the CSP from the image
-      # running, so the manifest describes what a deployment of it serves.
-      - name: Write the manifest of the image's client
+      # Each image is an OCI archive whose digest the later jobs carry. The
+      # client and vaultd build on the runner's platform (Dockerfile), so
+      # emulation runs only Caddy's chown and the arm64 checks below.
+      - name: Build the images for amd64 and arm64
+        id: images
         run: |
-          docker build --tag vaultd .
+          docker run --rm --privileged \
+            tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          build() {
+            docker buildx build --platform linux/amd64,linux/arm64 --provenance false --file "$2" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+              --label org.opencontainers.image.licenses=MIT \
+              --output "type=oci,dest=$1.tar" .
+            echo "$1=$(tar -xOf "$1.tar" index.json | jq -r '.manifests[0].digest')" >> "$GITHUB_OUTPUT"
+          }
+          build vault-share Dockerfile
+          build vault-share-caddy Dockerfile.caddy
+          cat "$GITHUB_OUTPUT"
+      # The push of a tag, to a registry on this runner: the images job runs
+      # the same loop against GHCR.
+      - name: Push the images to a local registry
+        env:
+          DIGESTS: ${{ toJSON(steps.images.outputs) }}
+        run: |
+          docker run --detach --publish 127.0.0.1:5000:5000 \
+            registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a > /dev/null
+          curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:5000/v2/ > /dev/null
+          registry=localhost:5000/shyanorn
+          for image in vault-share vault-share-caddy; do
+            ref=$registry/$image:${GITHUB_REF_NAME#v}
+            skopeo copy --all --preserve-digests --dest-tls-verify=false "oci-archive:$image.tar" "docker://$ref"
+            digest=sha256:$(skopeo inspect --raw --tls-verify=false "docker://$ref" | sha256sum | cut -d' ' -f1)
+            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
+            test "$digest" = "$want" || { echo "$ref is $digest, built $want"; exit 1; }
+          done
+      # The client's files come out of the image pulled back by digest, and
+      # the CSP from it running, so the manifest describes what a deployment
+      # of it serves. Each platform's image must hold exactly that client and
+      # serve it, and a file added to an image's client must be found.
+      - name: Write the manifest of the image's client and check each platform's image against it
+        env:
+          VAULTD: localhost:5000/shyanorn/vault-share@${{ steps.images.outputs.vault-share }}
+        run: |
           (cd server && go build -o ../webcheck ./cmd/webcheck)
-          container=$(docker create vaultd)
-          docker cp "$container:/srv/web" client
-          docker rm "$container" > /dev/null
-          docker run --detach --publish 127.0.0.1:8080:8080 --env VAULT_BASE_URL=http://localhost:8080 vaultd > /dev/null
-          curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
-          csp=$(curl --silent --head http://localhost:8080/ | tr -d '\r' | sed -n 's/^content-security-policy: //Ip')
-          ./webcheck manifest -dir client -csp "$csp" -version "$GITHUB_REF_NAME" \
+          # Copies the client out of one platform's image, with a file added when one is named.
+          client() {
+            docker pull --quiet --platform "$1" "$VAULTD" > /dev/null
+            container=$(docker create --platform "$1" "$VAULTD")
+            if [ -n "$3" ]; then docker cp "$3" "$container:/srv/web/assets/"; fi
+            docker cp "$container:/srv/web" "$2"
+            docker rm "$container" > /dev/null
+          }
+          serve() {
+            docker run --detach --platform "$1" --publish "127.0.0.1:$2:8080" \
+              --env "VAULT_BASE_URL=http://localhost:$2" "$VAULTD" > /dev/null
+            curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$2/healthz" > /dev/null
+          }
+          client linux/amd64 client-amd64
+          serve linux/amd64 8081
+          csp=$(curl --silent --head http://localhost:8081/ | tr -d '\r' | sed -n 's/^content-security-policy: //Ip')
+          ./webcheck manifest -dir client-amd64 -csp "$csp" -version "$GITHUB_REF_NAME" \
             -repository "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -commit "$GITHUB_SHA" > client-manifest.json
-          ./webcheck verify -manifest client-manifest.json http://localhost:8080
           cat client-manifest.json
+          ./webcheck verify -manifest client-manifest.json http://localhost:8081
+          echo planted > planted.js
+          client linux/amd64 client-planted planted.js
+          code=0
+          ./webcheck verify -manifest client-manifest.json -dir client-planted > planted.txt || code=$?
+          cat planted.txt
+          test "$code" -eq 1
+          grep -qx '1 difference(s) from the manifest' planted.txt
+          grep -q '^extra    assets/planted.js ' planted.txt
+          client linux/arm64 client-arm64
+          serve linux/arm64 8082
+          ./webcheck verify -manifest client-manifest.json -dir client-arm64
+          ./webcheck verify -manifest client-manifest.json http://localhost:8082
+      # compose.image.yaml as the release attaches it, here with the names of
+      # the local registry: the stack it pulls serves the client through Caddy.
+      - name: Run compose.image.yaml on the images by digest
+        env:
+          VAULTD_DIGEST: ${{ steps.images.outputs.vault-share }}
+          CADDY_DIGEST: ${{ steps.images.outputs.vault-share-caddy }}
+        run: |
+          render() {
+            sed -e "s|\${VAULTD_IMAGE}|$1/vault-share:${GITHUB_REF_NAME#v}@$VAULTD_DIGEST|" \
+              -e "s|\${CADDY_IMAGE}|$1/vault-share-caddy:${GITHUB_REF_NAME#v}@$CADDY_DIGEST|" compose.image.yaml
+          }
+          mkdir release
+          render "$REGISTRY" > release/compose.image.yaml
+          render localhost:5000/shyanorn > compose.local.yaml
+          grep 'image:' release/compose.image.yaml compose.local.yaml
+          export COMPOSE_FILE=compose.local.yaml:compose.ci.yaml
+          docker compose up --pull always --detach --wait
+          curl --silent --fail --insecure --retry 10 --retry-delay 1 --retry-all-errors https://localhost:8443/healthz > /dev/null
+          docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
+          ./webcheck verify -manifest client-manifest.json -cafile root.crt https://localhost:8443
+          docker compose down --volumes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-manifest
           path: client-manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: |
+            vault-share.tar
+            vault-share-caddy.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compose-image
+          path: release/compose.image.yaml
   # Signs the manifest and runs nothing from the repository.
   attest:
-    needs: manifest
+    needs: build
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -71,19 +175,78 @@ jobs:
         with:
           name: client-manifest-attestation
           path: client-manifest.sigstore.json
+  # Pushes the archives the build job checked, unchanged, and attests them by
+  # the digests it read from them; runs nothing from the repository.
+  images:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DIGESTS: ${{ toJSON(needs.build.outputs) }}
+    steps:
+      - name: Push the images to GHCR
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name images
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          registry=$REGISTRY
+          for image in vault-share vault-share-caddy; do
+            ref=$registry/$image:${GITHUB_REF_NAME#v}
+            skopeo copy --all --preserve-digests "oci-archive:$image.tar" "docker://$ref"
+            digest=sha256:$(skopeo inspect --raw "docker://$ref" | sha256sum | cut -d' ' -f1)
+            want=$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
+            test "$digest" = "$want" || { echo "$ref is $digest, built $want"; exit 1; }
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/vault-share
+          subject-digest: ${{ needs.build.outputs.vault-share }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/vault-share-caddy
+          subject-digest: ${{ needs.build.outputs.vault-share-caddy }}
+          push-to-registry: true
+      # The checks a reader runs, against GitHub's copy of each attestation
+      # and against the copy in the registry.
+      - name: Verify the attestations
+        run: |
+          workflow="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          for image in vault-share vault-share-caddy; do
+            ref=oci://$REGISTRY/$image@$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")
+            gh attestation verify "$ref" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$workflow" --source-ref "$GITHUB_REF"
+            gh attestation verify "$ref" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$workflow" --source-ref "$GITHUB_REF" --bundle-from-oci
+          done
   # Only this job can write the repository's contents, and it runs no build.
   draft:
-    needs: attest
+    needs: [build, attest, images]
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
-      - name: Attach the manifest and its attestation to a draft release
+      - name: Attach the manifest, its attestation and compose.image.yaml to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          DIGESTS: ${{ toJSON(needs.build.outputs) }}
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest-attestation
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name compose-image
+          {
+            printf '### Images\n\n'
+            for image in vault-share vault-share-caddy; do
+              printf -- "- \`%s/%s:%s@%s\`\n" "$REGISTRY" "$image" "${GITHUB_REF_NAME#v}" \
+                "$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")"
+            done
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "$GITHUB_REF_NAME" --generate-notes client-manifest.json client-manifest.sigstore.json
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes \
+            client-manifest.json client-manifest.sigstore.json compose.image.yaml
