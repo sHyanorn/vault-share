@@ -8,10 +8,10 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Web client
 
-- Safari, and Chromium-based browsers without the save dialog, hand a download to the browser through a service worker as it is decrypted, where they used to collect the whole file in a Blob first. A record that fails to decrypt fails the download in the browser's list of downloads, and so does closing the page. Firefox, browsers without Web Locks, and a browser where the worker cannot start save a Blob as before (aa4b9f1, 76370eb; D015).
+- Safari, and Chromium-based browsers without the save dialog, hand a download to the browser through a service worker as it is decrypted, where they used to collect the whole file in a Blob first. A record that fails to decrypt fails the download in the browser's list of downloads, and so does closing the page. Firefox, browsers without Web Locks, and a browser where the worker cannot start save a Blob as before (aa4b9f1, 76370eb, 262daf7; D015).
 - A download cancelled in the browser's list of downloads stops the page, which says so (aa4b9f1; D015).
 - When a download handed over this way fails or is cancelled, the page says that the browser may have kept an incomplete part of the file in the downloads folder and asks to delete it. WebKit keeps the part verified before the failure, under the file's own name in WebKitGTK, where earlier versions left nothing; Chromium deletes it (aa4b9f1, 76370eb; D015).
-- A download started while another one in the same browser still uses an older service worker waits for it, and its button says so. Chromium replaces the older worker after at most 5 minutes, and a download whose worker is replaced fails as interrupted (76370eb; D015).
+- A download that starts while another runs in the same browser uses the service worker already there and does not ask the server for a newer one. One that finds a newer worker waiting for a download in progress waits too, and its button says so; Chromium replaces the older worker after at most 5 minutes, and a download whose worker is replaced fails as interrupted (76370eb, 4bed403; D015).
 
 ### Server
 
