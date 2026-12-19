@@ -4,7 +4,7 @@ The browser runs the JavaScript the server sends, so a server in someone else's 
 
 ## Rebuild a release
 
-The client builds to the same bytes in the Dockerfile's Node image, on Linux x64 and arm64 and on macOS arm64, all with Node 22.23.4; CI compares the four builds on every push. To rebuild a release with Node 22.23.4 and list its files, in any directory:
+The client builds to the same bytes in the Dockerfile's Node image, on Linux x64 and arm64 and on macOS arm64, all with Node 22.23.5; CI compares the four builds on every push. To rebuild a release with Node 22.23.5 and list its files, in any directory:
 
 ```bash
 git clone --branch v1.1.0 https://github.com/sHyanorn/vault-share
