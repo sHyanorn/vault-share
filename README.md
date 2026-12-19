@@ -71,10 +71,10 @@ docker compose -f compose.yaml -f compose.s3.yaml up --build
 
 A real bucket has three requirements, and vaultd checks two of them at startup; the [operations manual](docs/OPERATIONS.md#s3-storage) lists them, with backups, restores and the changes for deployments built before 10 November 2026.
 
-Development:
+Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
 
 ```bash
-cd server && go test -race ./...
+(cd server && go test -race ./...)
 cd web && npm ci && npm test && npm run dev
 ```
 
@@ -89,6 +89,7 @@ Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open
 - **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.
+- **Unconfirmed downloads.** The page confirms a download once the whole file has decrypted. A download never confirmed, because the page closed first or the client was not the web page, keeps the file and its token until 3 hours 5 minutes after the token was issued, even when it took the link's last download. Until then the token can fetch the ciphertext again, and a transfer it starts can run for 3 hours more.
 - **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2; other browsers hold it in browser storage until the upload is complete. Downloads go to disk as they are decrypted, except in Firefox, which collects the decrypted file in a temporary file, or in memory in a private window, until the download is complete. In Safari and other WebKit browsers memory stays flat only while the network is slower than the disk: on a fast network WebKit holds what it has not yet written, which in a local test grew by 608 MiB from a 64 MiB download to a 512 MiB one, against 1,828 MiB when the whole file was collected first.
 - **A failed download can leave part of the file.** Outside Firefox a download goes to disk as it is decrypted. When it fails or is cancelled, Chromium deletes what it wrote, while WebKit browsers keep the part decrypted before the failure, and WebKitGTK keeps it under the file's own name, replacing any earlier file of that name. The page then says that part of the file may remain and asks to delete it.
 - **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts. Nothing is backed up automatically.
