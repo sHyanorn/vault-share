@@ -99,11 +99,16 @@ test('an account keeps its files and signs in with a second factor', async ({
   expect(new URL(link).hash).toMatch(/^#[A-Za-z0-9_-]{22}$/)
   const recipient = await context.newPage()
   await recipient.goto(link)
+  // The page confirms the download, which spends its token (D014).
+  const confirmed = recipient.waitForResponse(
+    (response) => response.request().method() === 'DELETE',
+  )
   const [download] = await Promise.all([
     recipient.waitForEvent('download'),
     recipient.getByRole('button', { name: 'Download' }).click(),
   ])
   expect((await readFile(await download.path())).equals(content)).toBe(true)
+  expect((await confirmed).status()).toBe(204)
   await expect(recipient.getByText('Downloaded.')).toBeVisible()
   await recipient.close()
 

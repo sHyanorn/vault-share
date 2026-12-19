@@ -141,9 +141,10 @@ export function requestDownload(
 /**
  * Streams the ciphertext. The token stays valid until confirmDownload (D014),
  * so after a network error, of the request or of the body, or a 429 or 5xx
- * answer, the stream asks again for the bytes it has not delivered. It waits a second, then twice as long after each failure
- * that brought no byte, up to 30 seconds, and stops at any other answer, such
- * as the 404 of a token that has expired.
+ * answer, the stream asks again for the bytes it has not delivered. It waits
+ * a second, then twice as long after each failure that brought no byte, up to
+ * 30 seconds, and stops at any other answer, such as the 404 of a token that
+ * has expired.
  */
 export async function downloadContent(
   id: string,
@@ -192,10 +193,13 @@ export async function downloadContent(
 
 /**
  * Tells the server that the content arrived whole, so it spends the token
- * and, after the last permitted download, removes the file (D014).
+ * and, after the last permitted download, removes the file (D014). It is
+ * delivered even if the page closes right after the download.
  */
 export function confirmDownload(id: string, token: string): Promise<void> {
-  return request('DELETE', `/files/${id}/content?token=${token}`)
+  return request('DELETE', `/files/${id}/content?token=${token}`, {
+    keepalive: true,
+  })
 }
 
 /** Whether a request for the content that failed with error may pass later. */

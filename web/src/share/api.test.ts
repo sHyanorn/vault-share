@@ -93,6 +93,8 @@ describe('api client', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/files/x/content?token=tok')
     expect(init.method).toBe('DELETE')
+    // Delivered even when the page closes right after the download.
+    expect(init.keepalive).toBe(true)
   })
 
   it('returns the content body as a stream', async () => {

@@ -13,7 +13,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 - A download cancelled in the browser's list of downloads stops the page, which says so (aa4b9f1; D015).
 - When a download handed over this way fails or is cancelled, the page says that the browser may have kept an incomplete part of the file in the downloads folder and asks to delete it. WebKit keeps the part verified before the failure, under the file's own name in WebKitGTK, where earlier versions left nothing; Chromium deletes it (aa4b9f1, 76370eb; D015).
 - A download that starts while another runs in the same browser uses the service worker already there and does not ask the server for a newer one. One that finds a newer worker waiting for a download in progress waits too, and its button says so; Chromium replaces the older worker after at most 5 minutes, and a download whose worker is replaced fails as interrupted (76370eb, 4bed403; D015).
-- The page confirms a download to the server once its last record has decrypted, so the token is spent only when the recipient holds the whole file (D014).
+- The page confirms a download to the server once its last record has decrypted, so the token is spent only when the recipient holds the whole file. The confirmation is delivered even if the page closes right after the download (D014).
 
 ### Server
 

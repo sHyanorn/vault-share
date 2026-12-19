@@ -77,14 +77,29 @@ async function createLink(
 
 async function download(page: Page) {
   const button = page.getByRole('button', { name: 'Download' })
+  const confirmed = confirmation(page)
   const [file] = await Promise.all([
     page.waitForEvent('download'),
     button.click(),
   ])
   const saved = await readFile(await file.path())
-  // The page says so once the server has answered its confirmation (D014).
+  expect((await confirmed).status()).toBe(204)
   await expect(page.getByText('Downloaded.')).toBeVisible()
   return saved
+}
+
+/**
+ * The server's answer to the page's confirmation that a download arrived
+ * whole, which spends its token (D014).
+ */
+function confirmation(page: Page) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === 'DELETE' &&
+      /^\/api\/v1\/files\/[^/]+\/content$/.test(
+        new URL(response.url()).pathname,
+      ),
+  )
 }
 
 const gone = 'This file is no longer available'
@@ -225,6 +240,7 @@ test('an upload holds no whole copy of the file in memory', async ({
     for (const { path, link } of uploads) {
       const visit = await context.newPage()
       await visit.goto(link)
+      const confirmed = confirmation(visit)
       const [file] = await Promise.all([
         visit.waitForEvent('download'),
         visit.getByRole('button', { name: 'Download' }).click(),
@@ -232,6 +248,7 @@ test('an upload holds no whole copy of the file in memory', async ({
       expect(await sha256(createReadStream(await file.path()))).toBe(
         await sha256(createReadStream(path)),
       )
+      expect((await confirmed).status()).toBe(204)
       await expect(visit.getByText('Downloaded.')).toBeVisible()
       await file.delete()
       await visit.close()

@@ -29,12 +29,18 @@ export function onSessionEnded(handler: (error: ApiError) => void): () => void {
 
 /**
  * With status, that is the one success status the endpoint answers and any
- * other answer is an error.
+ * other answer is an error. With keepalive, the request is delivered even if
+ * the page closes meanwhile.
  */
 export async function request<T>(
   method: string,
   path: string,
-  options: { body?: unknown; ownerToken?: string; status?: number } = {},
+  options: {
+    body?: unknown
+    ownerToken?: string
+    status?: number
+    keepalive?: boolean
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {}
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
@@ -47,6 +53,7 @@ export async function request<T>(
       headers,
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
+      keepalive: options.keepalive,
     })
   } catch {
     throw new ApiError(0, 'network')
