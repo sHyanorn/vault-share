@@ -132,8 +132,12 @@ describe('stream sink', () => {
     }
   }
 
+  /** Names of the locks other pages of this browser hold. */
+  let held: string[] = []
+
   /** A browser without a save dialog whose /dl/ registrations come in turn. */
   function stubBrowser(...registrations: object[]) {
+    held = []
     const register = vi.fn(async () => registrations.shift()!)
     vi.stubGlobal('window', {})
     vi.stubGlobal('document', {
@@ -142,7 +146,10 @@ describe('stream sink', () => {
     })
     vi.stubGlobal('navigator', {
       serviceWorker: { register },
-      locks: { request: (_: string, held: () => unknown) => held() },
+      locks: {
+        request: (_: string, granted: () => unknown) => granted(),
+        query: async () => ({ held: held.map((name) => ({ name })) }),
+      },
     })
     return register
   }
@@ -194,5 +201,20 @@ describe('stream sink', () => {
     await chooseSink('b.bin')
     expect(first.opened).toEqual(['a.bin'])
     expect(second.opened).toEqual(['b.bin'])
+  })
+
+  it('asks for a newer worker only while no other download runs', async () => {
+    const worker = new FakeWorker('activated')
+    const update = vi.fn(async () => {})
+    stubBrowser(
+      { ...registration(worker), update },
+      { ...registration(worker), update },
+    )
+    held = ['vault-share/download/other']
+    await chooseSink('a.bin')
+    expect(update).not.toHaveBeenCalled()
+    held = []
+    await chooseSink('b.bin')
+    expect(update).toHaveBeenCalledOnce()
   })
 })

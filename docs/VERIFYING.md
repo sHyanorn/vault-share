@@ -42,7 +42,7 @@ go run ./cmd/webcheck verify -manifest ../client-manifest.json https://vault.exa
 
 `webcheck` fetches each file of the manifest but `index.html`, which it checks at `/` and at a share link's path instead, without following redirects, and compares the bytes and the Content-Security-Policy of every response. It prints one line per check and exits 1 when anything differs.
 
-One of those files, `sw.js`, is the service worker that writes downloads to disk outside Firefox (D015). Unlike the other files, the browser keeps it between visits, but it handles only requests under `/dl/`, where no page is served, and the download page asks the server for a newer one at each download.
+One of those files, `sw.js`, is the service worker that writes downloads to disk outside Firefox (D015). Unlike the other files, the browser keeps it between visits, but it handles only requests under `/dl/`, where no page is served, and the download page asks the server for a newer one at each download that starts while no other download runs in the same browser.
 
 ## Build hashes of v1.0.1
 

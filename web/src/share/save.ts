@@ -75,16 +75,19 @@ async function downloadSink(name: string, onWait: () => void): Promise<Sink> {
 
 /**
  * Registers /sw.js for /dl/ and asks the server for a newer one at each
- * download, so a worker the browser kept, or one replaced since the last
- * download, is never used. A newer worker takes over once no download in
- * this browser is going through the one before it; onWait says so meanwhile.
+ * download that starts while no other runs in this browser, so a worker the
+ * browser kept, or one replaced since, is not used. A newer worker takes
+ * over once no download is going through the one before it, or sooner in
+ * Chromium, which fails such a download (D015); onWait says so meanwhile.
  */
 async function downloadWorker(onWait: () => void): Promise<ServiceWorker> {
   const registration = await navigator.serviceWorker.register('/sw.js', {
     scope: '/dl/',
     updateViaCache: 'none',
   })
-  await registration.update()
+  const { held = [] } = await navigator.locks.query()
+  if (!held.some(({ name }) => name?.startsWith('vault-share/download/')))
+    await registration.update()
   const worker =
     registration.installing ?? registration.waiting ?? registration.active
   return new Promise((resolve, reject) => {
