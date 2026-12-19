@@ -298,9 +298,9 @@ jobs:
           docker tag "$(docker compose images --quiet vaultd)" vault-share/vaultd:ci
           docker tag "$(docker compose images --quiet caddy)" vault-share/caddy:ci
           docker compose down --volumes
-          export VAULTD_IMAGE=vault-share/vaultd:ci CADDY_IMAGE=vault-share/caddy:ci
+          # Uninterpolated, so a setting written out differs from its variable.
           stack() {
-            docker compose -f "$1" config --format json | jq -eS 'del(.services[].build, .services[].image)
+            docker compose -f "$1" config --no-interpolate --format json | jq -eS 'del(.services[].build, .services[].image)
               | del(.services.caddy.volumes[] | select(.target == "/etc/caddy/Caddyfile"))'
           }
           stack compose.yaml > build.json
@@ -308,8 +308,8 @@ jobs:
           diff build.json image.json
           {
             echo "COMPOSE_FILE=compose.image.yaml:compose.s3.yaml:compose.ci.yaml"
-            echo "VAULTD_IMAGE=$VAULTD_IMAGE"
-            echo "CADDY_IMAGE=$CADDY_IMAGE"
+            echo "VAULTD_IMAGE=vault-share/vaultd:ci"
+            echo "CADDY_IMAGE=vault-share/caddy:ci"
           } >> "$GITHUB_ENV"
       - name: End-to-end tests on S3
         run: |
