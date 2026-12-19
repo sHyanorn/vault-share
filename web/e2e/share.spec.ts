@@ -81,7 +81,10 @@ async function download(page: Page) {
     page.waitForEvent('download'),
     button.click(),
   ])
-  return readFile(await file.path())
+  const saved = await readFile(await file.path())
+  // The page says so once the server has answered its confirmation (D014).
+  await expect(page.getByText('Downloaded.')).toBeVisible()
+  return saved
 }
 
 const gone = 'This file is no longer available'
@@ -229,6 +232,7 @@ test('an upload holds no whole copy of the file in memory', async ({
       expect(await sha256(createReadStream(await file.path()))).toBe(
         await sha256(createReadStream(path)),
       )
+      await expect(visit.getByText('Downloaded.')).toBeVisible()
       await file.delete()
       await visit.close()
     }

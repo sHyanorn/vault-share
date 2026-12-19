@@ -104,6 +104,7 @@ test('an account keeps its files and signs in with a second factor', async ({
     recipient.getByRole('button', { name: 'Download' }).click(),
   ])
   expect((await readFile(await download.path())).equals(content)).toBe(true)
+  await expect(recipient.getByText('Downloaded.')).toBeVisible()
   await recipient.close()
 
   // A session the server has ended signs the browser out at the next request.
