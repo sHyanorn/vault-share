@@ -207,29 +207,36 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      # Ten runs of ten, each against a fresh vaultd, so the creates stay
+      # within one client's burst of the create budget.
       - name: Repeat the cancel test
         run: |
           npm run build
           (cd ../server && go build -o "$RUNNER_TEMP/vaultd" ./cmd/vaultd)
-          mkdir "$RUNNER_TEMP/data"
-          VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
-            VAULT_DATA_DIR="$RUNNER_TEMP/data" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" > vaultd.log 2>&1 &
-          curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
-          code=0
-          DEBUG=pw:browser E2E_BASE_URL=http://localhost:8080 E2E_ENGINES=webkit PLAYWRIGHT_JSON_OUTPUT_NAME=results.json \
-            npx playwright test --output test-results/repeat --reporter=list,json \
-            -g "${REPEAT_GREP:-cancelled in the browser}" --repeat-each "${REPEAT_COUNT:-100}" 2> browser.log || code=$?
-          jq -r '[.. | objects | select(has("retry") and has("annotations")) | .annotations[]? | .type] | group_by(.) | map("\(.[0]): \(length)") | .[]' results.json || true
-          jq -r '.stats' results.json || true
-          grep -ciE 'crash|terminat' browser.log || true
-          exit $code
+          failed=0
+          for batch in 1 2 3 4 5 6 7 8 9 10; do
+            mkdir "$RUNNER_TEMP/data-$batch"
+            VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
+              VAULT_DATA_DIR="$RUNNER_TEMP/data-$batch" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" >> vaultd.log 2>&1 &
+            vaultd=$!
+            curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
+            DEBUG=pw:browser E2E_BASE_URL=http://localhost:8080 E2E_ENGINES=webkit PLAYWRIGHT_JSON_OUTPUT_NAME="results-$batch.json" \
+              npx playwright test --output "test-results/$batch" --reporter=list,json \
+              -g "${REPEAT_GREP:-cancelled in the browser}" --repeat-each 10 2>> browser.log || failed=1
+            kill $vaultd
+            wait $vaultd || true
+          done
+          jq -s '[.[].stats] | {expected: (map(.expected) | add), unexpected: (map(.unexpected) | add), flaky: (map(.flaky) | add)}' results-*.json
+          jq -rs '[.[] | .. | objects | select(has("retry") and has("annotations")) | .annotations[]? | "\(.type): \(.description[0:30])"] | group_by(.) | map("\(length) \(.[0])") | .[]' results-*.json
+          grep -h '"status":429' vaultd.log | grep -c . || true
+          exit $failed
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: cancel-repeat-${{ matrix.os }}
           path: |
             web/test-results
-            web/results.json
+            web/results-*.json
             web/browser.log
             web/vaultd.log
           if-no-files-found: ignore
