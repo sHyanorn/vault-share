@@ -6,6 +6,21 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 - Dependency updates: the client builds with Node 22.23.5 and hash-wasm 4.13.0, the server uses golang.org/x/crypto 0.59.0 and aws-sdk-go-v2 1.48.0, and crosscheck uses cryptography 51.0.1 (dc84041, 65bc8f6, cb6ace1, 966fbdc).
 
+### Web client
+
+- Safari, and Chromium-based browsers without the save dialog, hand a download to the browser through a service worker as it is decrypted, where they used to collect the whole file in a Blob first. A record that fails to decrypt fails the download in the browser's list of downloads, and so does closing the page. Firefox, browsers without Web Locks, and a browser where the worker cannot start save a Blob as before (aa4b9f1, 76370eb; D015).
+- A download cancelled in the browser's list of downloads stops the page, which says so (aa4b9f1; D015).
+- When a download handed over this way fails or is cancelled, the page says that the browser may have kept an incomplete part of the file in the downloads folder and asks to delete it. WebKit keeps the part verified before the failure, under the file's own name in WebKitGTK, where earlier versions left nothing; Chromium deletes it (aa4b9f1, 76370eb; D015).
+- A download started while another one in the same browser still uses an older service worker waits for it, and its button says so. Chromium replaces the older worker after at most 5 minutes, and a download whose worker is replaced fails as interrupted (76370eb; D015).
+
+### Server
+
+- vaultd answers 404 under `/dl/`, where the service worker answers downloads, instead of serving the web client's page, so a retry from the browser's list of downloads saves no page as the file (aa4b9f1; D015).
+
+### Client manifest
+
+The client has a new file, `sw.js`, the service worker of downloads. The manifest lists it and webcheck compares it like the others (aa4b9f1; D015, D038).
+
 ## [1.1.0] - 2026-12-19
 
 Downloads that the network cuts off resume, Chromium streams uploads, several files go as one zip, and a slow transfer is cut off only when it stalls or runs 3 hours. Breaking changes: none at the default size limit. With VAULT_MAX_FILE_BYTES above about 5.2 GiB on local storage, the largest files must now average more than 512 KiB/s, since no transfer runs past 3 hours; S3, capped at 5 GiB, is not affected. The configuration, the stored schema, the share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working.
