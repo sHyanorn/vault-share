@@ -779,6 +779,7 @@ def check_rate_limit(t):
         headers = {"X-Forwarded-For": ip, "X-Real-IP": ip, "Forwarded": f"for={ip}", "True-Client-IP": ip}
         return t.create(headers=headers, wait=False)
 
+    start = time.monotonic()
     accepted, refused = 0, None
     for _ in range(40):
         r, share = spoofed()
@@ -788,11 +789,16 @@ def check_rate_limit(t):
             refused = r
             break
     retry = refused.header("Retry-After") if refused else None
-    t.ok(refused is not None and refused.code == "rate_limited" and retry and retry.isdigit(),
-         "creates answer 429 with Retry-After once the client's bucket is empty", f"after {accepted}: {retry}")
+    if not t.ok(refused is not None and refused.code == "rate_limited" and retry and retry.isdigit(),
+                "creates answer 429 with Retry-After once the client's bucket is empty", f"after {accepted}: {retry}"):
+        return
     statuses = [spoofed()[0].status for _ in range(5)]
-    t.ok(statuses == [429] * 5, "five more creates, each naming a new client address in forwarding headers, get 429 too",
-         str(statuses))
+    # The bucket gains a create every Retry-After seconds, so a refill may let one through. A server that
+    # believed the headers would give each new address a full bucket and accept all five.
+    refills = 1 + int((time.monotonic() - start) / int(retry))
+    t.ok(set(statuses) <= {201, 429} and statuses.count(201) <= refills,
+         "five more creates, each naming a new client address in forwarding headers, draw on the same bucket",
+         f"{statuses}, refills allow {refills}")
 
 
 def raw_exchange(t, request):

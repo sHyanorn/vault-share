@@ -218,7 +218,7 @@ The scope is whether the design bounds abuse: download counts, expiry, burn afte
 | WSTG | Test | Result | Evidence |
 |---|---|---|---|
 | BUSL-05 | Concurrent downloads against the count; concurrent uploads | `TestConcurrentDownloadsRespectTheLimit` and `TestOneUploadAtATimePerFile` pass with `-race` | [`go-test.txt`](evidence/go-test.txt) |
-| BUSL-07 | Creates that name a new forged client address in four forwarding headers each time | 429 with `Retry-After` once the client's bucket is empty. Five more forged creates also get 429 | `rate-limit` |
+| BUSL-07 | Creates that name a new forged client address in four forwarding headers each time | 429 with `Retry-After` once the client's bucket is empty. Five more forged creates get no more than the bucket refills in the meantime | `rate-limit` |
 | BUSL-07 | Storage quota and per-client budget | `TestQuotaIsAtomic`, `TestStorageQuota`, `TestStorageBudgetPerClient` and `TestStorageRefundWithARealClock` pass | [`go-test.txt`](evidence/go-test.txt) |
 | BUSL-07 | Cross-site requests against a small request budget | Refused before the limiter, so the client's own requests still pass (`TestCrossSiteRequestsSpendNoBudget`) | [`go-test.txt`](evidence/go-test.txt) |
 | | Per-client limits when other sites act through visitors' browsers | Each visitor counted as a new client (F18, fixed under A01) | [`cross-site.txt`](evidence/cross-site.txt) |
