@@ -331,8 +331,9 @@ async function peakMemoryUnder(pid: number) {
 // Chromium and WebKit stream a download to disk through the service worker,
 // so no process holds the decrypted file whole: a file eight times larger
 // raises no process's peak memory by 64 MiB. Each download runs in a browser
-// of its own. Firefox saves a Blob, which it keeps in a temporary file
-// outside private windows (D015).
+// of its own. Firefox saves a Blob: it holds a download streamed this way
+// in memory too, and more of it, and can save one cut short as if whole once
+// it stops an idle worker (D015).
 test('a streamed download holds no whole copy of the file in memory', async ({
   playwright,
   browserName,

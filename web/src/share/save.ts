@@ -52,12 +52,12 @@ export async function chooseSink(
 }
 
 /**
- * Firefox, which alone has navigator.buildID, takes the Blob: it keeps a
- * large Blob in a temporary file, and can save a streamed download cut short
- * as if whole once it stops an idle worker (D015). So do browsers without
- * Web Locks or crypto.randomUUID, which the worker path needs, and browsers
- * where the worker cannot start. All of it is settled here, before the
- * download is spent.
+ * Firefox, which alone has navigator.buildID, takes the Blob: it holds a
+ * download streamed through the worker in memory too, and more of it, and
+ * can save one cut short as if whole once it stops an idle worker (D015).
+ * So do browsers without Web Locks or crypto.randomUUID, which the worker
+ * path needs, and browsers where the worker cannot start. All of it is
+ * settled here, before the download is spent.
  */
 async function downloadSink(name: string, onWait: () => void): Promise<Sink> {
   if (
