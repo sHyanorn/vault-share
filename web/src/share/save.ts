@@ -151,6 +151,9 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
       // Each ping keeps the worker running, and a newer one waiting, until
       // the next (sw.ts).
       const ping = setInterval(() => worker.postMessage('ping'), 10_000)
+      // The frame stays in the page: WebKit can lose a download whose frame
+      // goes away before it has asked where to save it, even once the worker
+      // has handed over every byte.
       const frame = document.createElement('iframe')
       frame.hidden = true
       try {
@@ -182,7 +185,6 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
       } finally {
         clearInterval(ping)
         end()
-        frame.remove()
       }
     },
     discard: async () => end(),

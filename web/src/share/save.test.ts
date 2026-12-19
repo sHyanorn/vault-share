@@ -115,6 +115,7 @@ describe('stream sink', () => {
   /** A service worker that opens each download it is sent at once. */
   class FakeWorker extends EventTarget {
     opened: string[] = []
+    port?: MessagePort
     state: ServiceWorkerState
     constructor(state: ServiceWorkerState) {
       super()
@@ -124,7 +125,8 @@ describe('stream sink', () => {
       const { name } = (data ?? {}) as { name?: string }
       if (!name) return
       this.opened.push(name)
-      transfer[0]!.postMessage('ready')
+      this.port = transfer[0]
+      this.port!.postMessage('ready')
     }
     become(state: ServiceWorkerState) {
       this.state = state
@@ -201,6 +203,21 @@ describe('stream sink', () => {
     await chooseSink('b.bin')
     expect(first.opened).toEqual(['a.bin'])
     expect(second.opened).toEqual(['b.bin'])
+  })
+
+  it('leaves the frame of a finished download in the page', async () => {
+    const worker = new FakeWorker('activated')
+    stubBrowser(registration(worker))
+    const frame = { remove: vi.fn() }
+    vi.stubGlobal('document', {
+      createElement: () => frame,
+      body: { append() {} },
+    })
+    const sink = await chooseSink('a.bin')
+    const consumed = sink!.consume(streamOf([1, 2, 3]))
+    worker.port!.postMessage('closed')
+    await consumed
+    expect(frame.remove).not.toHaveBeenCalled()
   })
 
   it('asks for a newer worker only while no other download runs', async () => {
