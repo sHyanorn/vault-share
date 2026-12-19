@@ -52,6 +52,10 @@ const (
 
 var expiryOptions = map[int64]bool{3600: true, 86400: true, 604800: true}
 
+// transferRetryAfter is the Retry-After of a 429 for transfers in progress:
+// the longest a transfer that moves nothing keeps its place.
+var transferRetryAfter = strconv.Itoa(int(transferGrace / time.Second))
+
 var encoding = base64.RawURLEncoding.Strict()
 
 type files struct {
@@ -174,6 +178,7 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	done, ok := h.uploads.start(bucketFrom(r.Context()))
 	if !ok {
+		w.Header().Set("Retry-After", transferRetryAfter)
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many uploads in progress")
 		return
 	}
@@ -380,6 +385,7 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	}
 	done, ok := h.downloads.start(bucketFrom(r.Context()))
 	if !ok {
+		w.Header().Set("Retry-After", transferRetryAfter)
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many downloads in progress")
 		return
 	}

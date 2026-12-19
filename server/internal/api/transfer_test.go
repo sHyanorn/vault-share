@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -123,6 +124,10 @@ func (p putSignal) Put(ctx context.Context, id string, size int64, r io.Reader) 
 	return p.Store.Put(ctx, id, size, r)
 }
 
+// inProgressRetryAfter is the wait a 429 for transfers in progress asks for:
+// the longest a transfer that moves nothing keeps its place.
+var inProgressRetryAfter = strconv.Itoa(int(transferGrace / time.Second))
+
 func TestUploadsInProgressPerClient(t *testing.T) {
 	started := make(chan struct{}, maxUploadsPerClient+2)
 	e := newEnvWith(t, func(o *Options) { o.Blobs = putSignal{o.Blobs, started} })
@@ -143,9 +148,20 @@ func TestUploadsInProgressPerClient(t *testing.T) {
 	}
 
 	next := e.create(1000, 1, 3600)
-	if status, body := e.request(http.MethodPut, "/api/v1/files/"+next.id+"/content", next.content,
-		map[string]string{"Authorization": "Bearer " + next.owner}, nil); status != http.StatusTooManyRequests || !bytes.Contains(body, []byte(`"rate_limited"`)) {
-		t.Fatalf("upload past %d in progress: %d %s, want 429 rate_limited", maxUploadsPerClient, status, body)
+	req, err := http.NewRequest(http.MethodPut, e.srv.URL+"/api/v1/files/"+next.id+"/content", bytes.NewReader(next.content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+next.owner)
+	resp, err := e.srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || !bytes.Contains(body, []byte(`"rate_limited"`)) || resp.Header.Get("Retry-After") != inProgressRetryAfter {
+		t.Fatalf("upload past %d in progress: %d %s, Retry-After %q; want 429 rate_limited, Retry-After %s",
+			maxUploadsPerClient, resp.StatusCode, body, resp.Header.Get("Retry-After"), inProgressRetryAfter)
 	}
 
 	first := uploads[0]
@@ -212,13 +228,14 @@ func TestDownloadsInProgressPerClient(t *testing.T) {
 	}
 
 	type result struct {
-		status int
-		body   []byte
+		status     int
+		body       []byte
+		retryAfter string
 	}
 	fetch := func(token string, results chan<- result) {
 		go func() {
-			status, body, _ := e.content(sh.id, token)
-			results <- result{status, body}
+			status, body, header := e.content(sh.id, token)
+			results <- result{status, body, header.Get("Retry-After")}
 		}()
 	}
 	held := make(chan result, maxDownloadsPerClient)
@@ -232,8 +249,9 @@ func TestDownloadsInProgressPerClient(t *testing.T) {
 	fetch(extra, refused)
 	select {
 	case r := <-refused:
-		if r.status != http.StatusTooManyRequests || !bytes.Contains(r.body, []byte(`"rate_limited"`)) {
-			t.Fatalf("download past %d in progress: %d %s, want 429 rate_limited", maxDownloadsPerClient, r.status, r.body)
+		if r.status != http.StatusTooManyRequests || !bytes.Contains(r.body, []byte(`"rate_limited"`)) || r.retryAfter != inProgressRetryAfter {
+			t.Fatalf("download past %d in progress: %d %s, Retry-After %q; want 429 rate_limited, Retry-After %s",
+				maxDownloadsPerClient, r.status, r.body, r.retryAfter, inProgressRetryAfter)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("download past %d in progress was not refused", maxDownloadsPerClient)
