@@ -1,0 +1,7 @@
+# CI publishes Caddy on unprivileged ports, since a runner may hold 80 or 443:
+#   COMPOSE_FILE=compose.yaml:compose.ci.yaml
+services:
+  caddy:
+    ports: !override
+      - "8080:8080"
+      - "8443:8443"

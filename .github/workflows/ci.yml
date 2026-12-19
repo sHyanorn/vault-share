@@ -180,16 +180,20 @@ jobs:
           --error --metrics=off --exclude node_modules --exclude dist
   docker:
     runs-on: ubuntu-latest
+    # A runner can hold port 443, so the stack is published on 8080 and 8443.
+    env:
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
+      E2E_BASE_URL: https://localhost:8443
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker compose up --build --detach --wait
-      - run: curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors https://localhost/healthz
+      - run: curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors https://localhost:8443/healthz
       - name: ZAP baseline scan
         run: |
           chmod 777 .zap
           docker run --rm --network host --volume "$PWD/.zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af \
-            zap-baseline.py -t https://localhost -c rules.tsv -r report.html
+            zap-baseline.py -t https://localhost:8443 -c rules.tsv -r report.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -228,7 +232,7 @@ jobs:
           csp=$(curl --silent --head http://localhost:8081/ | tr -d '\r' | sed -n 's/^content-security-policy: //Ip')
           ./webcheck manifest -dir web/dist -csp "$csp" > manifest.json
           docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
-          ./webcheck verify -manifest manifest.json -cafile root.crt https://localhost
+          ./webcheck verify -manifest manifest.json -cafile root.crt https://localhost:8443
           ./webcheck verify -manifest manifest.json http://localhost:8081
           # One changed byte in one script, served the same way, must be
           # found, and nothing else.
@@ -249,12 +253,17 @@ jobs:
         working-directory: web
         run: npm run e2e -- --grep-invert 'damaged download'
       - name: Browser security checks
-        run: NODE_PATH="$PWD/web/node_modules" node scripts/browser_checks.cjs https://localhost
+        run: NODE_PATH="$PWD/web/node_modules" node scripts/browser_checks.cjs https://localhost:8443
       # Last: its rate-limit check spends the client's create budget.
       - name: Black-box security checks
         run: |
           docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
-          python3 scripts/blackbox.py https://localhost --cafile root.crt --http-url http://localhost
+          python3 scripts/blackbox.py https://localhost:8443 --cafile root.crt
+          # Plain HTTP redirects to port 443, which this job does not publish,
+          # so the redirect and the HTTP port's header timeout are checked apart.
+          python3 scripts/blackbox.py http://localhost:8080 --only slow-headers
+          redirect=$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' 'http://localhost:8080/f/abc?x=1')
+          test "$redirect" = '308 https://localhost/f/abc?x=1' || { echo "$redirect"; exit 1; }
       # A request that fails at Caddy is logged with its URI (F68). The 502
       # entry must be there with the token replaced, and the token nowhere.
       - name: Caddy logs no download token
@@ -262,7 +271,7 @@ jobs:
           docker compose stop vaultd
           path=/api/v1/files/AAAAAAAAAAAAAAAAAAAAAA/content
           token=CHECK$(openssl rand -hex 16)
-          status=$(curl --silent --insecure --output /dev/null --write-out '%{http_code}' "https://localhost$path?token=$token")
+          status=$(curl --silent --insecure --output /dev/null --write-out '%{http_code}' "https://localhost:8443$path?token=$token")
           docker compose logs caddy > caddy.log
           test "$status" = 502 || { echo "status $status"; exit 1; }
           grep -F "\"uri\":\"$path?token=REDACTED\"" caddy.log | grep -qF '"status":502' || { cat caddy.log; exit 1; }
@@ -270,7 +279,7 @@ jobs:
       - name: Move the stack to S3
         run: |
           docker compose down --volumes
-          echo "COMPOSE_FILE=compose.yaml:compose.s3.yaml" >> "$GITHUB_ENV"
+          echo "COMPOSE_FILE=compose.yaml:compose.s3.yaml:compose.ci.yaml" >> "$GITHUB_ENV"
       - name: End-to-end tests on S3
         run: |
           docker compose up --detach --wait
