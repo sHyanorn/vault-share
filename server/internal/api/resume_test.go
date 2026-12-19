@@ -84,14 +84,21 @@ func newPausedEnv(t *testing.T) (*env, *pausedBlobs) {
 
 // cutDownload starts the first transfer with token, resets the connection
 // after the first half of the content as a dropped network would, and returns
-// what arrived once the server has ended the transfer.
+// what arrived once the server has ended the transfer. When that half does
+// not arrive within 10 s, as when a token spent in the middle leaves bytes
+// in the handler's buffers while the transfer is paused, it fails and says
+// whether the token is still valid.
 func cutDownload(t *testing.T, e *env, paused *pausedBlobs, id, token string) []byte {
 	t.Helper()
+	// Closing the server waits for the paused handler, so a failure lets it go.
+	release := sync.OnceFunc(func() { close(paused.release) })
+	defer release()
 	conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\n\r\n", id, token, testHost)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
@@ -101,8 +108,10 @@ func cutDownload(t *testing.T, e *env, paused *pausedBlobs, id, token string) []
 		t.Fatalf("first transfer: %d", resp.StatusCode)
 	}
 	got := make([]byte, paused.cut)
-	if _, err := io.ReadFull(resp.Body, got); err != nil {
-		t.Fatal(err)
+	if n, err := io.ReadFull(resp.Body, got); err != nil {
+		raw, _ := encoding.DecodeString(token)
+		valid, _ := e.store.DownloadTokenValid(context.Background(), id, hashToken(raw), e.clock())
+		t.Fatalf("first transfer: %d of the %d bytes before the cut arrived (%v); token still valid: %t", n, paused.cut, err, valid)
 	}
 	// A reset, unlike the HTTP client's close, is in effect when Close
 	// returns, so the server's next write fails.
@@ -110,7 +119,7 @@ func cutDownload(t *testing.T, e *env, paused *pausedBlobs, id, token string) []
 		t.Fatal(err)
 	}
 	conn.Close()
-	close(paused.release)
+	release()
 	<-paused.ended
 	return got
 }
@@ -157,26 +166,45 @@ func TestCutDownloadResumesWithItsToken(t *testing.T) {
 	}
 }
 
-func TestFinishedTransferSpendsTheToken(t *testing.T) {
-	e, paused := newPausedEnv(t)
-	sh := e.shared(resumeSize, 1, 3600)
+// The server cannot tell bytes in its socket buffers, or a proxy's, from
+// bytes the recipient holds. Here it sends the whole of a 1 MiB file, and the
+// recipient keeps only the first record, as when the network breaks after
+// it: the token resumes the rest until the recipient confirms (D014).
+func TestDownloadResumesUntilConfirmed(t *testing.T) {
+	e := newEnv(t)
+	sh := e.shared(maxTestFileBytes, 1, 3600)
 	dl, _ := e.token(sh)
-	first := cutDownload(t, e, paused, sh.id, dl.Token)
-	if status, _, _ := e.contentFrom(sh.id, dl.Token, len(first)); status != http.StatusPartialContent {
-		t.Fatalf("resume: %d, want 206", status)
+	status, sent, _ := e.content(sh.id, dl.Token)
+	if status != http.StatusOK || !bytes.Equal(sent, sh.content) {
+		t.Fatalf("download: %d, %d bytes", status, len(sent))
+	}
+	first := sent[:progressBytes]
+
+	status, rest, _ := e.contentFrom(sh.id, dl.Token, len(first))
+	if status != http.StatusPartialContent {
+		t.Fatalf("resume of a transfer whose end was lost in flight: %d, want 206", status)
+	}
+	if !bytes.Equal(append(first, rest...), sh.content) {
+		t.Error("the first record and the resumption do not join into the content")
+	}
+	if !e.blobExists(sh.id) {
+		t.Fatal("content removed before the download was confirmed")
 	}
 
-	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
-		t.Errorf("token after a transfer that reached the end: %d, want 404", status)
+	if status := e.received(sh.id, dl.Token); status != http.StatusNoContent {
+		t.Fatalf("confirmation: %d, want 204", status)
 	}
 	if status, _, _ := e.contentFrom(sh.id, dl.Token, len(first)); status != http.StatusNotFound {
-		t.Errorf("resume after a transfer that reached the end: %d, want 404", status)
+		t.Errorf("resume after the confirmation: %d, want 404", status)
+	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNotFound {
+		t.Errorf("second confirmation: %d, want 404", status)
 	}
 	if e.blobExists(sh.id) {
-		t.Error("content survived the last download")
+		t.Error("content survived the confirmation of the last download")
 	}
 	if _, err := e.store.GetFile(context.Background(), sh.id); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("record survived the last download: %v", err)
+		t.Errorf("record survived the confirmation of the last download: %v", err)
 	}
 }
 
@@ -235,25 +263,23 @@ func TestNewRedemptionTakesOverTheTransfer(t *testing.T) {
 	if len(first)+len(tail) == resumeSize {
 		t.Error("the first transfer went on after the takeover")
 	}
-	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
-		t.Errorf("token after the transfer that took over: %d, want 404", status)
-	}
-	if e.blobExists(sh.id) {
-		t.Error("content survived the last download")
-	}
 }
 
-func TestCutDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
-	e, paused := newPausedEnv(t)
-	sh := e.shared(resumeSize, 1, 3600)
+// A client that never confirms, as those of 1.1.0 and before, leaves the
+// file until its token expires, and cleanup then removes it (D014).
+func TestUnconfirmedDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
+	e := newEnv(t)
+	sh := e.shared(1000, 1, 3600)
 	dl, _ := e.token(sh)
-	cutDownload(t, e, paused, sh.id, dl.Token)
+	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
+		t.Fatalf("download: %d, %d bytes", status, len(body))
+	}
 	ctx := context.Background()
 	if err := e.job.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if !e.blobExists(sh.id) {
-		t.Fatal("content removed while its cut transfer could still resume")
+		t.Fatal("content removed before its download was confirmed")
 	}
 
 	// The token is valid for 5 minutes and the longest a transfer may run.
@@ -262,7 +288,7 @@ func TestCutDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !e.blobExists(sh.id) {
-		t.Fatal("content removed while its cut transfer could still resume")
+		t.Fatal("content removed while its token was valid")
 	}
 
 	e.advance(2 * time.Second)
@@ -275,7 +301,7 @@ func TestCutDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
 	if _, err := e.store.GetFile(ctx, sh.id); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("record survived the expiry of its last token: %v", err)
 	}
-	if status, _, _ := e.contentFrom(sh.id, dl.Token, paused.cut); status != http.StatusNotFound {
+	if status, _, _ := e.contentFrom(sh.id, dl.Token, 500); status != http.StatusNotFound {
 		t.Errorf("resume after the token expired: %d, want 404", status)
 	}
 }
@@ -298,74 +324,6 @@ func TestRangesOtherThanAResumptionAreRefused(t *testing.T) {
 	}
 	if status, body, _ := e.contentFrom(sh.id, dl.Token, 999); status != http.StatusPartialContent || !bytes.Equal(body, sh.content[999:]) {
 		t.Errorf("last byte: %d, %d bytes", status, len(body))
-	}
-	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
-		t.Errorf("token after the last byte: %d, want 404", status)
-	}
-}
-
-// Content that fits in the server's buffers goes out in the final flush. When
-// that fails, as it does on a client that reset its connection, the token
-// stays to fetch the content again.
-func TestFailedFinalFlushKeepsTheToken(t *testing.T) {
-	e, paused := newPausedEnv(t)
-	paused.cut = 200
-	sh := e.shared(400, 1, 3600)
-	dl, _ := e.token(sh)
-	conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\n\r\n", sh.id, dl.Token, testHost)
-	<-paused.paused
-	if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close()
-	close(paused.release)
-	<-paused.ended
-
-	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
-		t.Errorf("token after a transfer whose final flush failed: %d, %d bytes; want 200 and the content", status, len(body))
-	}
-}
-
-// heldDelete holds the removal of burned content until the client has read
-// the whole content, or a second has passed, and records which came first.
-type heldDelete struct {
-	blob.Store
-	read    chan struct{}
-	deleted chan struct{}
-	early   bool
-}
-
-func (b *heldDelete) Delete(ctx context.Context, id string) error {
-	defer close(b.deleted)
-	select {
-	case <-b.read:
-		b.early = true
-	case <-time.After(time.Second):
-	}
-	return b.Store.Delete(ctx, id)
-}
-
-func TestLastByteWaitsForTheTokenToBeSpent(t *testing.T) {
-	held := &heldDelete{read: make(chan struct{}), deleted: make(chan struct{})}
-	e := newEnvWith(t, func(o *Options) {
-		held.Store = o.Blobs
-		o.Blobs = held
-	})
-	sh := e.shared(resumeSize, 1, 3600)
-	dl, _ := e.token(sh)
-	status, body, _ := e.content(sh.id, dl.Token)
-	close(held.read)
-	<-held.deleted
-	if status != http.StatusOK || !bytes.Equal(body, sh.content) {
-		t.Fatalf("download: %d, %d bytes", status, len(body))
-	}
-	if held.early {
-		t.Error("the whole content arrived before the token was spent and the file burned")
 	}
 }
 

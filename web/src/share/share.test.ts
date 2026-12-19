@@ -28,6 +28,7 @@ vi.mock('./api.ts', async (importOriginal) => ({
   getMeta: vi.fn(),
   requestDownload: vi.fn(),
   downloadContent: vi.fn(),
+  confirmDownload: vi.fn(),
   deleteFile: vi.fn(),
 }))
 
@@ -219,6 +220,7 @@ describe('downloadShare', () => {
       downloads_left: 1,
     })
     vi.mocked(api.downloadContent).mockResolvedValue(streamOf(ciphertext, 7))
+    vi.mocked(api.confirmDownload).mockResolvedValue()
 
     const info = await openShare('AAAAAAAAAAAAAAAAAAAAAA', secret)
     expect(info.name).toBe('hello.txt')
@@ -236,6 +238,8 @@ describe('downloadShare', () => {
     expect(granted).toEqual([1])
     expect(last).toBe(1)
     expect(new Uint8Array(chunks.flatMap((c) => [...c]))).toEqual(plaintext)
+    // The whole file decrypted, so the server may spend the token (D014).
+    expect(api.confirmDownload).toHaveBeenCalledExactlyOnceWith(info.id, 'tok')
     // The issued challenge goes back, signed with the link's auth key.
     const [, sent, signature] = vi.mocked(api.requestDownload).mock.calls[0]!
     expect(sent).toBe(toBase64Url(challenge))
@@ -273,6 +277,22 @@ describe('downloadShare', () => {
     await expect(downloadShare(info, sink, () => {})).rejects.toThrow(
       'authentication failed',
     )
+    expect(api.confirmDownload).not.toHaveBeenCalled()
+  })
+
+  // The token then expires as an unconfirmed one does (D014).
+  it('succeeds when the confirmation fails', async () => {
+    const { secret, plaintext, ciphertext } = await sharedFile()
+    vi.mocked(api.requestDownload).mockResolvedValue({
+      token: 'tok',
+      downloads_left: 0,
+    })
+    vi.mocked(api.downloadContent).mockResolvedValue(streamOf(ciphertext))
+    vi.mocked(api.confirmDownload).mockRejectedValue(new ApiError(0, 'network'))
+    const info = await openShare('AAAAAAAAAAAAAAAAAAAAAA', secret)
+    const { sink, chunks } = memorySink()
+    await downloadShare(info, sink, () => {})
+    expect(new Uint8Array(chunks.flatMap((c) => [...c]))).toEqual(plaintext)
   })
 })
 

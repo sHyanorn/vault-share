@@ -13,8 +13,8 @@ import (
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
-// A download that takes the last count while an earlier token is being
-// redeemed must still get its token and its bytes: the count and the token
+// A download that takes the last count while an earlier one is being
+// confirmed must still get its token and its bytes: the count and the token
 // are one transaction, so the file is never removed between the two. Many
 // files at once keep the database's write lock contended, which is what
 // opens the gap between two separate statements.
@@ -40,10 +40,14 @@ func TestLastDownloadGrantedDuringAnEarlierOneDelivers(t *testing.T) {
 				var pair sync.WaitGroup
 				var firstStatus, secondStatus int
 				var second downloadResponse
-				pair.Go(func() { firstStatus, _, _ = e.content(sh.id, first.Token) })
+				if status, _, _ := e.content(sh.id, first.Token); status != http.StatusOK {
+					t.Errorf("first download: %d", status)
+					return
+				}
+				pair.Go(func() { firstStatus = e.received(sh.id, first.Token) })
 				pair.Go(func() { second, secondStatus = e.download(sh.id, m.Challenge, sign(sh.authKey, m.Challenge)) })
 				pair.Wait()
-				if firstStatus != http.StatusOK || secondStatus != http.StatusOK {
+				if firstStatus != http.StatusNoContent || secondStatus != http.StatusOK {
 					failed.Add(1)
 					continue
 				}
@@ -76,9 +80,9 @@ func (g *gatedBlobs) Open(ctx context.Context, id string) (io.ReadCloser, error)
 	return g.Store.Open(ctx, id)
 }
 
-// When the last download is redeemed while an earlier one is still being
-// redeemed, the file goes as soon as both are done, whichever redeems its
-// token last (F58).
+// When the last download is confirmed while an earlier one is still in
+// progress, the file goes as soon as both are confirmed, whichever is
+// confirmed last (F58).
 func TestOverlappingLastDownloadsBurnTheFile(t *testing.T) {
 	gate := &gatedBlobs{opened: make(chan struct{}), release: make(chan struct{})}
 	e := newEnvWith(t, func(o *Options) {
@@ -103,9 +107,18 @@ func TestOverlappingLastDownloadsBurnTheFile(t *testing.T) {
 	if status, _, _ := e.content(sh.id, last.Token); status != http.StatusOK {
 		t.Fatalf("last download: %d", status)
 	}
+	if status := e.received(sh.id, last.Token); status != http.StatusNoContent {
+		t.Fatalf("last confirmation: %d", status)
+	}
 	close(gate.release)
 	if status := <-firstDone; status != http.StatusOK {
 		t.Fatalf("first download: %d", status)
+	}
+	if !e.blobExists(sh.id) {
+		t.Fatal("the content went before the first download was confirmed")
+	}
+	if status := e.received(sh.id, first.Token); status != http.StatusNoContent {
+		t.Fatalf("first confirmation: %d", status)
 	}
 	if _, err := e.store.GetFile(context.Background(), sh.id); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the record after both downloads: %v", err)

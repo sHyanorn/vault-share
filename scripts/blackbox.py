@@ -235,6 +235,10 @@ class Tester:
     def content(self, share_id, token):
         return self.c.request("GET", f"{API}/{share_id}/content?token={token}")
 
+    def received(self, share_id, token):
+        """Confirms that the content arrived whole, which spends the token."""
+        return self.c.request("DELETE", f"{API}/{share_id}/content?token={token}")
+
     def account(self):
         """The one test account, opened on first use: a client may open only
         five an hour, and the browser checks and end-to-end tests need theirs."""
@@ -581,8 +585,9 @@ def check_access(t):
     t.ok(t.grant(a, key=b.auth_key).status == 404, "a signature with another file's key is refused")
     token = t.grant(a).json()["token"]
     t.ok(t.content(b.id, token).status == 404, "a download token is bound to its file")
-    first, second = t.content(a.id, token), t.content(a.id, token)
-    t.ok(first.status == 200 and first.body == a.content and second.status == 404, "a download token works once")
+    first, confirmed, second = t.content(a.id, token), t.received(a.id, token), t.content(a.id, token)
+    t.ok(first.status == 200 and first.body == a.content and confirmed.status == 204 and second.status == 404,
+         "a download token works until its download is confirmed", f"{first.status} {confirmed.status} {second.status}")
     t.ok(t.content(a.id, a.owner).status == 404, "the owner token is no download token")
     t.ok(t.c.request("DELETE", f"{API}/{a.id}", headers=b.bearer).status == 404, "another file's owner token cannot delete")
     t.ok(t.c.request("DELETE", f"{API}/{a.id}", headers=a.bearer).status == 204
@@ -594,10 +599,12 @@ def check_access(t):
     after = t.c.request("GET", f"{API}/{burn.id}/meta").status
     t.ok(hidden == 404 and body.status == 200 and body.body == burn.content and after == 404,
          "the last permitted download still completes", f"{hidden} {body.status} {after}")
+    confirmed = t.received(burn.id, token).status
     # The metadata answers 404 for every file without downloads left, burned
     # or not; the owner token still finds a record that was not removed.
     gone = t.c.request("DELETE", f"{API}/{burn.id}", headers=burn.bearer).status
-    t.ok(gone == 404, "the file is gone at once: its owner token finds no record", str(gone))
+    t.ok(confirmed == 204 and gone == 404, "the file is gone once its last download is confirmed: its owner token finds no record",
+         f"{confirmed} {gone}")
 
 
 def check_upload(t):

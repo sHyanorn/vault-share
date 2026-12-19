@@ -338,10 +338,9 @@ func (h *files) download(w http.ResponseWriter, r *http.Request) {
 // for a transfer that was cut off, from the byte that `Range: bytes=N-` names.
 // A token that is not valid costs no storage request, and a token serves one
 // transfer at a time. The content is opened while the token is pending, so no
-// purge can take the bytes from it. The token is spent, and on the last
-// permitted download the file removed, once every byte but the last has gone
-// out; the last follows, so a client holding the whole content finds the
-// token spent. Until then the token can resume the transfer (D014).
+// purge can take the bytes from it. A transfer spends nothing: bytes the
+// server has sent may still be lost in flight, so the token serves until its
+// holder confirms the download (received) or it expires (D014).
 func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	token, ok := decodeFixed(r.URL.Query().Get("token"), tokenBytes)
@@ -374,7 +373,8 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		h.transfers.CompareAndDelete(string(tokenHash), t)
 		close(t.done)
 	}()
-	// The transfer that ended may have spent the token.
+	// The token may have been confirmed, or have expired, while the earlier
+	// transfer stopped.
 	if !h.tokenValid(w, r, id, tokenHash) {
 		return
 	}
@@ -416,29 +416,37 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusPartialContent
 	}
 	w.WriteHeader(status)
-	_, err = io.CopyN(t, rc, f.SizeBytes-start-1)
-	if err == nil {
-		err = flushError(w)
-	}
-	if err != nil {
-		h.log.Debug("download interrupted", "id", id, "err", err)
-		return
-	}
-	// Every byte but the last went out: the transfer is done whether or not
-	// the client is still there.
-	ctx = context.WithoutCancel(ctx)
-	now := h.now()
-	if _, err := h.store.ConsumeDownloadToken(ctx, id, tokenHash, now); err != nil {
-		h.log.Error("consume download token", "id", id, "err", err)
-		return
-	}
-	// The count may have reached zero since f was read, for a download
-	// granted meanwhile, so every redemption asks; burn removes nothing
-	// while downloads or tokens are left (F58).
-	h.burn(ctx, id, now)
 	if _, err := io.Copy(t, rc); err != nil {
 		h.log.Debug("download interrupted", "id", id, "err", err)
 	}
+}
+
+// received spends a download token once its holder has the whole content,
+// which the web client confirms after the last record has decrypted, and on
+// the last permitted download removes the file. The count may have reached
+// zero since the token was issued, for a download granted meanwhile, so
+// every confirmation asks; burn removes nothing while downloads or tokens
+// are left (F58). A token never confirmed expires, and cleanup removes the
+// file the same way (D014).
+func (h *files) received(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	token, ok := decodeFixed(r.URL.Query().Get("token"), tokenBytes)
+	if !blob.ValidID(id) || !ok {
+		notFound(w, r)
+		return
+	}
+	now := h.now()
+	spent, err := h.store.ConsumeDownloadToken(r.Context(), id, hashToken(token), now)
+	if err != nil {
+		internalError(w, h.log, "consume download token", err)
+		return
+	}
+	if !spent {
+		notFound(w, r)
+		return
+	}
+	h.burn(r.Context(), id, now)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // tokenValid answers 404 unless the download token can fetch the file now.
@@ -452,22 +460,6 @@ func (h *files) tokenValid(w http.ResponseWriter, r *http.Request, id string, to
 		notFound(w, r)
 	}
 	return valid
-}
-
-// flushError flushes w and returns the write error, which
-// http.ResponseController drops for a wrapper that has Flush but no
-// FlushError, such as the request log's.
-func flushError(w http.ResponseWriter) error {
-	for {
-		if f, ok := w.(interface{ FlushError() error }); ok {
-			return f.FlushError()
-		}
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			return http.NewResponseController(w).Flush()
-		}
-		w = u.Unwrap()
-	}
 }
 
 // transfer is a content download in progress. Its writes have transferGrace

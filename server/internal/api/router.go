@@ -147,6 +147,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		r.Get("/files/{id}/meta", h.meta)
 		r.With(rateLimit(newLimiterSet(limits.Download, now))).Post("/files/{id}/download", h.download)
 		r.Get("/files/{id}/content", h.content)
+		r.Delete("/files/{id}/content", h.received)
 		r.Delete("/files/{id}", h.remove)
 
 		signup := rateLimit(newLimiterSet(limits.Signup, now))

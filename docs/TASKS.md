@@ -74,3 +74,4 @@
 - [x] At most 20 uploads and 75 downloads in progress per client (D014)
 - [x] Downloads stream to disk through a service worker outside Firefox (D015)
 - [x] Release images on GHCR, checked against the client manifest and attested (D042)
+- [x] Download tokens spent when the recipient confirms the whole file (D014)

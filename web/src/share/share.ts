@@ -189,7 +189,9 @@ export async function openShare(
  * Takes one download and streams the file into the sink. onGranted reports
  * the downloads left once the count is spent, which happens before any byte
  * arrives. The transfer resumes after network errors until its token is
- * refused; a failure beyond that cannot be retried for free.
+ * refused; a failure beyond that cannot be retried for free. Once the sink
+ * has the whole file, the download is confirmed, which spends the token; a
+ * confirmation that fails leaves the token to expire (D014).
  */
 export async function downloadShare(
   info: ShareInfo,
@@ -198,6 +200,7 @@ export async function downloadShare(
   onGranted: (downloadsLeft: number) => void = () => {},
 ): Promise<void> {
   let body: ReadableStream<Uint8Array>
+  let token: string
   try {
     const meta = await api.getMeta(info.id) // a fresh challenge
     const signature = await signChallenge(
@@ -210,7 +213,8 @@ export async function downloadShare(
       toBase64Url(signature),
     )
     onGranted(granted.downloads_left)
-    body = await api.downloadContent(info.id, granted.token)
+    token = granted.token
+    body = await api.downloadContent(info.id, token)
   } catch (error) {
     await sink.discard().catch(() => {})
     throw error
@@ -221,6 +225,7 @@ export async function downloadShare(
     ),
   )
   await sink.consume(decryptStream(counted, info.keys.fileKey))
+  await api.confirmDownload(info.id, token).catch(() => {})
 }
 
 function counter(total: number, onFraction: (fraction: number) => void) {

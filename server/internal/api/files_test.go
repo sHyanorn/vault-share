@@ -242,6 +242,13 @@ func (e *env) content(id, token string) (int, []byte, http.Header) {
 	return resp.StatusCode, data, resp.Header
 }
 
+// received confirms with token that the content arrived whole.
+func (e *env) received(id, token string) int {
+	e.t.Helper()
+	status, _ := e.request(http.MethodDelete, "/api/v1/files/"+id+"/content?token="+token, nil, nil, nil)
+	return status
+}
+
 func (e *env) remove(id, owner string) int {
 	e.t.Helper()
 	status, _ := e.request(http.MethodDelete, "/api/v1/files/"+id, nil,
@@ -286,6 +293,9 @@ func TestShareLifecycle(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNoContent {
+		t.Fatalf("confirmation: %d", status)
+	}
 	if !e.blobExists(sh.id) {
 		t.Fatal("content deleted while a download remained")
 	}
@@ -299,6 +309,12 @@ func TestShareLifecycle(t *testing.T) {
 	}
 	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
 		t.Fatalf("last content: %d", status)
+	}
+	if !e.blobExists(sh.id) {
+		t.Fatal("content deleted before the last download was confirmed")
+	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNoContent {
+		t.Fatalf("confirmation of the last download: %d", status)
 	}
 	if e.blobExists(sh.id) {
 		t.Error("content survived the last download")
@@ -448,13 +464,25 @@ func TestDownloadTokenRules(t *testing.T) {
 	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusOK {
 		t.Errorf("valid token: %d", status)
 	}
+	if status := e.received(other.id, dl.Token); status != http.StatusNotFound {
+		t.Errorf("confirmation on another file: %d", status)
+	}
+	if status := e.received(sh.id, "garbage"); status != http.StatusNotFound {
+		t.Errorf("confirmation with a garbage token: %d", status)
+	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNoContent {
+		t.Errorf("confirmation: %d", status)
+	}
 	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
-		t.Errorf("token reused: %d", status)
+		t.Errorf("token after its confirmation: %d", status)
 	}
 	dl, _ = e.token(sh)
 	e.advance(downloadTokenTTL + maxTransferTime + time.Second)
 	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
 		t.Errorf("expired token: %d", status)
+	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNotFound {
+		t.Errorf("confirmation with an expired token: %d", status)
 	}
 	dl, _ = e.token(sh)
 	if status, _ := e.request(http.MethodHead, "/api/v1/files/"+sh.id+"/content?token="+dl.Token, nil, nil, nil); status != http.StatusMethodNotAllowed {
@@ -754,11 +782,17 @@ func TestGrantedDownloadSurvivesCleanup(t *testing.T) {
 	if status, body, _ := e.content(sh.id, first.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
 		t.Errorf("first download after cleanup: %d", status)
 	}
+	if status := e.received(sh.id, first.Token); status != http.StatusNoContent {
+		t.Errorf("first confirmation: %d", status)
+	}
 	if !e.blobExists(sh.id) {
 		t.Fatal("content purged while a token was pending")
 	}
 	if status, body, _ := e.content(sh.id, second.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
 		t.Errorf("second download: %d", status)
+	}
+	if status := e.received(sh.id, second.Token); status != http.StatusNoContent {
+		t.Errorf("second confirmation: %d", status)
 	}
 	if e.blobExists(sh.id) {
 		t.Error("content survived the last download")

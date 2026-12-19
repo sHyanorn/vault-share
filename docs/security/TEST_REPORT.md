@@ -96,7 +96,7 @@ Every operation must demand the right secret and tell nothing to anyone without 
 | CLNT-07 | Cross-origin reads and a CORS preflight | No `Access-Control-Allow-Origin`; the preflight gets 405 | `cors` |
 | SESS-05 | A create and a read sent from a page on another origin, in Chromium and by script | Before the fix, the create made a file (F18). Now both get 403 `cross_origin`, read from the browser's network log (F24) | [`cross-site.txt`](evidence/cross-site.txt), [`browser-checks.txt`](evidence/browser-checks.txt) |
 | INPV-17 | An API request under a foreign Host, as from a rebound name | 421 `misdirected` at vaultd (F25). Through Caddy, the request never reaches vaultd | `host`, [`probes.txt`](evidence/probes.txt) |
-| BUSL-05 | Burn after reading | The last permitted download completes and the file is gone at once: its owner token finds no record afterwards | `access`, [`link-after-burn.png`](evidence/link-after-burn.png) |
+| BUSL-05 | Burn after reading | The last permitted download completes, and once it is confirmed the file is gone: its owner token finds no record afterwards | `access`, [`link-after-burn.png`](evidence/link-after-burn.png) |
 
 **Status**: F18, F24 and F25 fixed.
 

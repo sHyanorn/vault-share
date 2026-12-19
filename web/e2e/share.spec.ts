@@ -106,6 +106,63 @@ test('a shared file downloads once, decrypted, and is then gone', async ({
   await expect(recipient.getByText(gone)).toBeVisible()
 })
 
+/**
+ * Cuts the next content response in page after its first bytes. The page
+ * reads the whole response, as the network takes all the server sends, and
+ * then gets those bytes and a network error.
+ */
+async function cutContent(page: Page, bytes: number) {
+  await page.evaluate((bytes) => {
+    const native = globalThis.fetch
+    let cut = false
+    globalThis.fetch = async (input, init) => {
+      const response = await native(input, init)
+      if (cut || !String(input).includes('/content?')) return response
+      cut = true
+      const whole = new Uint8Array(await response.arrayBuffer())
+      let sent = false
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) controller.error(new TypeError('network error'))
+          else controller.enqueue(whole.subarray(0, bytes))
+          sent = true
+        },
+      })
+      return new Response(body, response)
+    }
+  }, bytes)
+}
+
+// The server cannot tell bytes in flight from bytes the recipient holds: it
+// sends the whole file, and the page gets the first record only. The token
+// resumes the rest and is spent once the page confirms the file (D014).
+test('a one-download link cut after its first record resumes, and goes once confirmed', async ({
+  page,
+  context,
+}) => {
+  const content = randomBytes(1 << 20)
+  const { link } = await share(page, 'cut.bin', content)
+  const recipient = await context.newPage()
+  await recipient.goto(link)
+  await cutContent(recipient, 65_536)
+  const answers: string[] = []
+  let url = ''
+  recipient.on('response', (response) => {
+    if (!response.url().includes('/content?')) return
+    url = response.url()
+    answers.push(`${response.request().method()} ${response.status()}`)
+  })
+  const saved = await download(recipient)
+  await expect(recipient.getByText('Downloaded.')).toBeVisible()
+  expect(createHash('sha256').update(saved).digest('hex')).toBe(
+    createHash('sha256').update(content).digest('hex'),
+  )
+  expect(answers).toEqual(['GET 200', 'GET 206', 'DELETE 204'])
+  expect((await recipient.request.get(url)).status()).toBe(404)
+  await recipient.reload()
+  await expect(recipient.getByText(gone)).toBeVisible()
+})
+
 async function writeRandomFile(path: string, mib: number) {
   const file = await open(path, 'w')
   for (let i = 0; i < mib; i++) await file.write(randomBytes(1 << 20))

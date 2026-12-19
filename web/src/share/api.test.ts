@@ -4,6 +4,7 @@ import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
 import {
   canStreamUploads,
+  confirmDownload,
   createFile,
   deleteFile,
   downloadContent,
@@ -83,6 +84,15 @@ describe('api client', () => {
       'Bearer owner',
     )
     expect(init.body).toBeUndefined()
+  })
+
+  it('confirms a download with its token on the content', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(respond(204, undefined))
+    vi.stubGlobal('fetch', fetchMock)
+    await confirmDownload('x', 'tok')
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/files/x/content?token=tok')
+    expect(init.method).toBe('DELETE')
   })
 
   it('returns the content body as a stream', async () => {
