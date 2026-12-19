@@ -127,6 +127,9 @@ jobs:
           render "$REGISTRY" > release/compose.image.yaml
           render localhost:5000/shyanorn > compose.local.yaml
           grep 'image:' release/compose.image.yaml compose.local.yaml
+          # The stack runs the amd64 images; the arm64 Caddy loads its Caddyfile once.
+          docker run --rm --platform linux/arm64 "localhost:5000/shyanorn/vault-share-caddy@$CADDY_DIGEST" \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           export COMPOSE_FILE=compose.local.yaml:compose.ci.yaml
           docker compose up --pull always --detach --wait
           curl --silent --fail --insecure --retry 10 --retry-delay 1 --retry-all-errors https://localhost:8443/healthz > /dev/null
