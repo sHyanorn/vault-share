@@ -196,13 +196,26 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     # A runner can hold port 443, so the stack is published on 8080 and 8443.
+    # The project name ties the stack, started in a clone of its own, to the
+    # steps that run in the checkout.
     env:
       COMPOSE_FILE: compose.yaml:compose.ci.yaml
+      COMPOSE_PROJECT_NAME: vault-share
       E2E_BASE_URL: https://localhost:8443
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker compose up --build --detach --wait
-      - run: curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors https://localhost:8443/healthz
+      # The README's "Run it" commands, read from README.md, start the stack
+      # in an empty directory; their git clone takes this checkout, and the
+      # compose command gets --detach --wait so the job goes on.
+      - name: Start the stack with the README's commands
+        run: |
+          git config --global url."$PWD".insteadOf https://github.com/sHyanorn/vault-share
+          awk '/^## Run it$/ { s = 1 } s && /^```/ { if (b) exit; b = 1; next } b' README.md \
+            | sed '/^docker compose.* up/s/$/ --detach --wait/' > "$RUNNER_TEMP/run-it.sh"
+          cat "$RUNNER_TEMP/run-it.sh"
+          mkdir "$RUNNER_TEMP/readme"
+          (cd "$RUNNER_TEMP/readme" && bash -e "$RUNNER_TEMP/run-it.sh")
+          curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors https://localhost:8443/healthz
       - name: ZAP baseline scan
         run: |
           chmod 777 .zap
