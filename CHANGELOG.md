@@ -2,7 +2,7 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
-## [1.1.0] - 2026-12-18
+## [1.1.0] - 2026-12-19
 
 Downloads that the network cuts off resume, Chromium streams uploads, several files go as one zip, and a slow transfer is cut off only when it stalls or runs 3 hours. Breaking changes: none at the default size limit. With VAULT_MAX_FILE_BYTES above about 5.2 GiB on local storage, the largest files must now average more than 512 KiB/s, since no transfer runs past 3 hours; S3, capped at 5 GiB, is not affected. The configuration, the stored schema, the share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working.
 
