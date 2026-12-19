@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +207,64 @@ func TestDownloadResumesUntilConfirmed(t *testing.T) {
 	}
 	if _, err := e.store.GetFile(context.Background(), sh.id); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("record survived the confirmation of the last download: %v", err)
+	}
+}
+
+// A confirmation that has reached vaultd is carried out when its client
+// hangs up while it waits for the database, as a page closed right after the
+// download does: the token is spent and the file removed (D014).
+func TestConfirmationOutlivesItsClient(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.db")
+	st, err := store.Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	e := newEnvWith(t, func(o *Options) { o.Store = st })
+	sh := e.shared(1000, 1, 3600)
+	dl, _ := e.token(sh)
+	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusOK {
+		t.Fatalf("download: %d", status)
+	}
+
+	// Another writer holds the database's write lock for a moment.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete,
+		e.srv.URL+"/api/v1/files/"+sh.id+"/content?token="+dl.Token, nil)
+	if resp, err := e.srv.Client().Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatalf("confirmation answered %d while the write lock was held", resp.StatusCode)
+	}
+	time.Sleep(200 * time.Millisecond) // the server sees the hang-up
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, _ := encoding.DecodeString(dl.Token)
+	valid := true
+	for end := time.Now().Add(5 * time.Second); valid && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if valid, err = st.DownloadTokenValid(context.Background(), sh.id, hashToken(raw), e.clock()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if valid {
+		t.Fatal("token still valid 5 s after a confirmation that reached vaultd and lost its client")
+	}
+	if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
+		t.Errorf("content after the confirmation: %d, want 404", status)
+	}
+	if e.blobExists(sh.id) {
+		t.Error("content survived the confirmation of the last download")
 	}
 }
 

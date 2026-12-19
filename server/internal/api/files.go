@@ -441,8 +441,11 @@ func (h *files) received(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
+	// A confirmation that has arrived is carried out even if its client goes
+	// away meanwhile, as a page closed right after the download does.
+	ctx := context.WithoutCancel(r.Context())
 	now := h.now()
-	spent, err := h.store.ConsumeDownloadToken(r.Context(), id, hashToken(token), now)
+	spent, err := h.store.ConsumeDownloadToken(ctx, id, hashToken(token), now)
 	if err != nil {
 		internalError(w, h.log, "consume download token", err)
 		return
@@ -451,7 +454,7 @@ func (h *files) received(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
-	h.burn(r.Context(), id, now)
+	h.burn(ctx, id, now)
 	w.WriteHeader(http.StatusNoContent)
 }
 
