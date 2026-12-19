@@ -45,11 +45,23 @@ Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS.
 
 ## Run it
 
+Each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
+
+```bash
+mkdir vault-share && cd vault-share
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml
+docker compose up -d
+```
+
+Open <https://localhost>. Caddy signs the certificate with its own local CA, so the browser warns once; accept it for local use. [.env.example](.env.example) lists every setting, and `VAULT_SIGNUP=closed` turns sign-ups off. The release workflow attests each image, and [verifying the client](docs/VERIFYING.md#check-an-image) shows how to check one.
+
+To build the images from a clone instead:
+
 ```bash
 docker compose up --build
 ```
 
-Open <https://localhost>. Caddy signs the certificate with its own local CA, so the browser warns once; accept it for local use. [.env.example](.env.example) lists every setting, and `VAULT_SIGNUP=closed` turns sign-ups off. To try S3 storage against a throwaway local gateway:
+To try S3 storage against a throwaway local gateway:
 
 ```bash
 docker compose -f compose.yaml -f compose.s3.yaml up --build

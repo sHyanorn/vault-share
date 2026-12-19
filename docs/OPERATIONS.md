@@ -151,3 +151,7 @@ A deployment built before 10 November 2026 (commit `96159bb` or earlier) meets t
 - **`/healthz` can answer 503.** It now checks the database, the storage and the free space on the data volume, 128 MiB at least, where it used to answer 200 always. A monitor or load balancer that probes it will report an instance that is short of disk or has lost its storage.
 - **A missing `account.key` stops the start.** vaultd used to create a new one whenever it was missing. It now refuses to start when the key is missing and the database holds accounts, because a new key breaks their authenticator codes and signs every browser out. Restore the key, or see the [operations manual](#startup-refusals) to replace it on purpose.
 - **Leftover content goes later.** Stored content without a record is deleted from an hour after the start, at most 100 objects an hour, instead of at startup.
+
+## Releases
+
+The first tag that publishes images creates the GHCR packages `vault-share` and `vault-share-caddy` as private; make both public in their package settings before publishing its draft release.

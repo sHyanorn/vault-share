@@ -1,7 +1,7 @@
 # vault-share from the published images, with the settings and hardening of
 # compose.yaml; CI checks that the two stay the same. Each release attaches
-# this file with both images named by version and digest:
-#   docker compose -f compose.image.yaml up -d
+# this file with both images named by version and digest; saved as
+# compose.yaml in a directory of its own, it runs with `docker compose up -d`.
 # From a clone, VAULTD_IMAGE and CADDY_IMAGE name the images.
 services:
   vaultd:

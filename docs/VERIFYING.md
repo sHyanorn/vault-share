@@ -44,6 +44,27 @@ go run ./cmd/webcheck verify -manifest ../client-manifest.json https://vault.exa
 
 One of those files, `sw.js`, is the service worker that writes downloads to disk outside Firefox (D015). Unlike the other files, the browser keeps it between visits, but it handles only requests under `/dl/`, where no page is served, and the download page asks the server for a newer one at each download that starts while no other download runs in the same browser.
 
+## Check an image
+
+From v1.2.0, a release also publishes `ghcr.io/shyanorn/vault-share` (vaultd with the client) and `ghcr.io/shyanorn/vault-share-caddy`, for amd64 and arm64. The release page and the release's `compose.image.yaml` name each image by digest, and the release workflow attests each digest with the identity that attests the manifest (D042). With the digest the release gives:
+
+```bash
+image=ghcr.io/shyanorn/vault-share@sha256:<digest>
+gh attestation verify "oci://$image" --repo sHyanorn/vault-share \
+  --signer-workflow sHyanorn/vault-share/.github/workflows/release.yml --source-ref refs/tags/v1.2.0
+```
+
+Adding `--bundle-from-oci` checks the copy of the attestation stored beside the image in the registry. Before it pushes an image, the release workflow checks that each platform's `/srv/web` holds exactly the files of the release's manifest. To check it again, copy the client out of the image and compare it, from `server/`:
+
+```bash
+container=$(docker create "$image")
+docker cp "$container:/srv/web" ../image-client
+docker rm "$container"
+go run ./cmd/webcheck verify -manifest ../client-manifest.json -dir ../image-client
+```
+
+`docker create` takes the image of your machine's platform; `--platform linux/arm64` or `linux/amd64` takes the other.
+
 ## Build hashes of v1.0.1
 
 The client of v1.0.1, from commit `eada149d7f2af6e2995aa7ff24ed6a76d482bd63`, built to the same three files in each of these environments:
@@ -87,4 +108,4 @@ The release's `client-manifest.json` lists the same files, sizes and hashes. Its
 
 ## What this does not do
 
-These checks find a changed client after the fact, and only in what the server sends the person running them. A server can send the released client to whoever checks and a changed one to chosen visitors, on any visit, since the browser asks the server for the page every time. The signature shows that this repository's release workflow produced the manifest, not that the client is free of flaws, and anyone who can push a tag to the repository can have the workflow sign a changed client. webcheck compares each response's body and Content-Security-Policy only, so another header, such as Refresh, could still send a browser elsewhere. Only the client is covered; the server program is not.
+These checks find a changed client after the fact, and only in what the server sends the person running them. A server can send the released client to whoever checks and a changed one to chosen visitors, on any visit, since the browser asks the server for the page every time. The signature shows that this repository's release workflow produced the manifest, not that the client is free of flaws, and anyone who can push a tag to the repository can have the workflow sign a changed client. webcheck compares each response's body and Content-Security-Policy only, so another header, such as Refresh, could still send a browser elsewhere. Only the client is rebuilt and compared. An image's attestation shows which workflow and commit built the server program in it, but no rebuild checks that program, and nothing shows which program a server runs.
