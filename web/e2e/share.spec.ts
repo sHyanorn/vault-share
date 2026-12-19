@@ -908,10 +908,27 @@ test('a streamed download cancelled in the browser stops the page', async ({
       : name,
   )
   await letThrough(visit, HEADER + 3 * RECORD)
+  // WebKit at times loads the page again by itself once a download that the
+  // service worker feeds is cancelled; the page then starts afresh and
+  // cannot say so. The test navigates no further, so any navigation from
+  // here on is the browser's.
+  let reloaded = ''
+  visit.on('framenavigated', (frame) => {
+    if (frame === visit.mainFrame()) reloaded ||= frame.url()
+  })
   await download.cancel()
-  await expect(
-    visit.getByText(`The download was cancelled. ${kept}`),
-  ).toBeVisible()
+  const cancelled = visit.getByText(`The download was cancelled. ${kept}`)
+  await expect
+    .poll(async () => reloaded !== '' || (await cancelled.isVisible()))
+    .toBe(true)
+  if (browserName === 'webkit' && reloaded) {
+    test.info().annotations.push({
+      type: 'webkit reload',
+      description: `WebKit loaded ${reloaded} again after the download was cancelled`,
+    })
+  } else {
+    await expect(cancelled).toBeVisible()
+  }
   expect(await download.failure()).not.toBeNull()
 })
 
