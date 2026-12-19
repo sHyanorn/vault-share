@@ -91,7 +91,7 @@ Every operation must demand the right secret and tell nothing to anyone without 
 | WSTG | Test | Result | Evidence |
 |---|---|---|---|
 | ATHZ-02, ATHZ-04 | Upload, delete, download and content requests with missing and foreign secrets. A download token used twice, used on another file, or replaced by the owner token | Every one refused with 404; legitimate use works | `access` |
-| IDNT-04 | 19 requests for live, missing, deleted and malformed ids, 16 of them with a wrong token or signature | Byte-identical 404s. A malformed download body gets 400 for live and missing ids alike | `not-found` |
+| IDNT-04 | 23 requests for live, missing, deleted and malformed ids, 20 of them with a wrong token or signature | Byte-identical 404s. A malformed download body gets 400 for live and missing ids alike | `not-found` |
 | ATHZ-01, CONF-04 | 18 traversal and hidden-file paths (encoded, double-encoded, backslashes, `.git`, `.env`, `vault.db`, `audit.key`, `/proc`), plus 3 through the API | The app shell, 400 or 404. No file outside the web root, no directory listing | `traversal` |
 | CLNT-07 | Cross-origin reads and a CORS preflight | No `Access-Control-Allow-Origin`; the preflight gets 405 | `cors` |
 | SESS-05 | A create and a read sent from a page on another origin, in Chromium and by script | Before the fix, the create made a file (F18). Now both get 403 `cross_origin`, read from the browser's network log (F24) | [`cross-site.txt`](evidence/cross-site.txt), [`browser-checks.txt`](evidence/browser-checks.txt) |

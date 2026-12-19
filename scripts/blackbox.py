@@ -563,6 +563,7 @@ def check_not_found(t):
             cases.append((f"metadata of a {label} id", "GET", f"{API}/{file_id}/meta", None, {}))
         cases += [
             (f"content of a {label} id with a wrong token", "GET", f"{API}/{file_id}/content?token={token}", None, {}),
+            (f"confirmation of a {label} id with a wrong token", "DELETE", f"{API}/{file_id}/content?token={token}", None, {}),
             (f"upload to a {label} id with a wrong owner token", "PUT", f"{API}/{file_id}/content", b"x" * 64, wrong),
             (f"delete of a {label} id with a wrong owner token", "DELETE", f"{API}/{file_id}", None, wrong),
             (f"download of a {label} id with a bad signature", "POST", f"{API}/{file_id}/download",
