@@ -821,7 +821,11 @@ test('a streamed download cancelled in the browser stops the page', async ({
     visit.waitForEvent('download'),
     visit.getByRole('button', { name: 'Download' }).click(),
   ])
-  expect(download.suggestedFilename()).toBe(name)
+  // WebKit, as Playwright 1.65 builds it, turns the spaces in the name of
+  // any download into underscores.
+  expect(download.suggestedFilename()).toBe(
+    browserName === 'webkit' ? name.replaceAll(' ', '_') : name,
+  )
   await letThrough(visit, HEADER + 3 * RECORD)
   await download.cancel()
   await expect(
