@@ -72,7 +72,7 @@ func (d *Disk) Put(ctx context.Context, id string, size int64, r io.Reader) erro
 	return d.syncDir()
 }
 
-func (d *Disk) Open(_ context.Context, id string) (io.ReadCloser, error) {
+func (d *Disk) Open(_ context.Context, id string, offset int64) (io.ReadCloser, error) {
 	if !ValidID(id) {
 		return nil, ErrInvalidID
 	}
@@ -81,6 +81,10 @@ func (d *Disk) Open(_ context.Context, id string) (io.ReadCloser, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, ErrNotFound
 	case err != nil:
+		return nil, err
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		_ = f.Close()
 		return nil, err
 	}
 	return f, nil

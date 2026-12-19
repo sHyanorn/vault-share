@@ -183,8 +183,8 @@ type heldReads struct {
 	done    chan struct{}
 }
 
-func (g *heldReads) Open(ctx context.Context, id string) (io.ReadCloser, error) {
-	rc, err := g.Store.Open(ctx, id)
+func (g *heldReads) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
+	rc, err := g.Store.Open(ctx, id, offset)
 	if err != nil {
 		return nil, err
 	}

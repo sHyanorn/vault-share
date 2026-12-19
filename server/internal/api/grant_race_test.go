@@ -71,13 +71,13 @@ type gatedBlobs struct {
 	release chan struct{}
 }
 
-func (g *gatedBlobs) Open(ctx context.Context, id string) (io.ReadCloser, error) {
+func (g *gatedBlobs) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
 	first := false
 	g.once.Do(func() { first = true; close(g.opened) })
 	if first {
 		<-g.release
 	}
-	return g.Store.Open(ctx, id)
+	return g.Store.Open(ctx, id, offset)
 }
 
 // When the last download is confirmed while an earlier one is still in

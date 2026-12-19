@@ -22,7 +22,7 @@ func testStore(t *testing.T, s Store) {
 	ctx := context.Background()
 	read := func(t *testing.T, id string) []byte {
 		t.Helper()
-		rc, err := s.Open(ctx, id)
+		rc, err := s.Open(ctx, id, 0)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -35,7 +35,7 @@ func testStore(t *testing.T, s Store) {
 	}
 	absent := func(t *testing.T, id string) {
 		t.Helper()
-		if rc, err := s.Open(ctx, id); !errors.Is(err, ErrNotFound) {
+		if rc, err := s.Open(ctx, id, 0); !errors.Is(err, ErrNotFound) {
 			if err == nil {
 				rc.Close()
 			}
@@ -62,6 +62,24 @@ func testStore(t *testing.T, s Store) {
 			}
 			if !bytes.Equal(read(t, id), content) {
 				t.Errorf("size %d: content differs", size)
+			}
+		}
+	})
+
+	t.Run("returns the content from an offset", func(t *testing.T) {
+		id, content := newID(), randomBytes(1000)
+		if err := s.Put(ctx, id, 1000, bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+		for _, offset := range []int64{1, 999} {
+			rc, err := s.Open(ctx, id, offset)
+			if err != nil {
+				t.Fatalf("Open at %d: %v", offset, err)
+			}
+			got, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil || !bytes.Equal(got, content[offset:]) {
+				t.Errorf("Open at %d: %d bytes, %v; want the last %d", offset, len(got), err, 1000-offset)
 			}
 		}
 	})
@@ -161,7 +179,7 @@ func testStore(t *testing.T, s Store) {
 		if err := s.Put(ctx, id, large, bytes.NewReader(content)); err != nil {
 			t.Fatal(err)
 		}
-		rc, err := s.Open(ctx, id)
+		rc, err := s.Open(ctx, id, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,7 +227,7 @@ func testStore(t *testing.T, s Store) {
 			if err := s.Put(ctx, bad, 1, strings.NewReader("x")); !errors.Is(err, ErrInvalidID) {
 				t.Errorf("Put(%q): %v", bad, err)
 			}
-			if _, err := s.Open(ctx, bad); !errors.Is(err, ErrInvalidID) {
+			if _, err := s.Open(ctx, bad, 0); !errors.Is(err, ErrInvalidID) {
 				t.Errorf("Open(%q): %v", bad, err)
 			}
 			if err := s.Delete(ctx, bad); !errors.Is(err, ErrInvalidID) {

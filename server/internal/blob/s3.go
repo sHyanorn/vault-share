@@ -267,11 +267,15 @@ func (e *exactReader) stop() {
 	e.mu.Unlock()
 }
 
-func (s *S3) Open(ctx context.Context, id string) (io.ReadCloser, error) {
+func (s *S3) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
 	if !ValidID(id) {
 		return nil, ErrInvalidID
 	}
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &id})
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &id}
+	if offset > 0 {
+		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
+	}
+	out, err := s.client.GetObject(ctx, in)
 	if notFound(err) {
 		return nil, ErrNotFound
 	}

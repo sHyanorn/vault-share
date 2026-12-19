@@ -397,7 +397,7 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestedRangeNotSatisfiable, "invalid_range", "range must be bytes=N- with N below the content size")
 		return
 	}
-	rc, err := h.blobs.Open(ctx, id)
+	rc, err := h.blobs.Open(ctx, id, start)
 	if errors.Is(err, blob.ErrNotFound) {
 		notFound(w, r)
 		return
@@ -407,10 +407,6 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
-	if _, err := io.CopyN(io.Discard, rc, start); err != nil {
-		internalError(w, h.log, "skip to the range", err)
-		return
-	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment")

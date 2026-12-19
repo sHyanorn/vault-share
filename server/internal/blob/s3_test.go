@@ -213,7 +213,7 @@ func TestS3MissingBucketIsAnError(t *testing.T) {
 	s := newS3(t)
 	gone := &S3{client: s.client, bucket: fmt.Sprintf("vault-missing-%x", randomBytes(6))}
 	ctx := context.Background()
-	if _, err := gone.Open(ctx, newID()); err == nil || errors.Is(err, ErrNotFound) {
+	if _, err := gone.Open(ctx, newID(), 0); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("Open: %v", err)
 	}
 	if err := gone.Delete(ctx, newID()); err == nil {

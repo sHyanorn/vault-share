@@ -28,8 +28,9 @@ type Store interface {
 	// Put stores exactly size bytes read from r under id. Content is never
 	// replaced, and a failed or interrupted Put leaves nothing behind.
 	Put(ctx context.Context, id string, size int64, r io.Reader) error
-	// Open returns the content stored under id.
-	Open(ctx context.Context, id string) (io.ReadCloser, error)
+	// Open returns the content stored under id from byte offset on, which
+	// is below its size, or 0.
+	Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error)
 	// Delete removes the content; a missing id is not an error. A reader
 	// opened before Delete still reads the whole content.
 	Delete(ctx context.Context, id string) error

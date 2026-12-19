@@ -258,7 +258,7 @@ func (e *env) remove(id, owner string) int {
 
 func (e *env) blobExists(id string) bool {
 	e.t.Helper()
-	rc, err := e.blobs.Open(context.Background(), id)
+	rc, err := e.blobs.Open(context.Background(), id, 0)
 	if errors.Is(err, blob.ErrNotFound) {
 		return false
 	}
@@ -498,9 +498,9 @@ type countingBlobs struct {
 	opens atomic.Int32
 }
 
-func (c *countingBlobs) Open(ctx context.Context, id string) (io.ReadCloser, error) {
+func (c *countingBlobs) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
 	c.opens.Add(1)
-	return c.Store.Open(ctx, id)
+	return c.Store.Open(ctx, id, offset)
 }
 
 func TestInvalidTokensOpenNoContent(t *testing.T) {

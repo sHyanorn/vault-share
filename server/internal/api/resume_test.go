@@ -36,8 +36,8 @@ type pausedBlobs struct {
 	ended   chan struct{}
 }
 
-func (p *pausedBlobs) Open(ctx context.Context, id string) (io.ReadCloser, error) {
-	rc, err := p.Store.Open(ctx, id)
+func (p *pausedBlobs) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
+	rc, err := p.Store.Open(ctx, id, offset)
 	first := false
 	p.once.Do(func() { first = true })
 	if err != nil || !first {
@@ -265,6 +265,80 @@ func TestConfirmationOutlivesItsClient(t *testing.T) {
 	}
 	if e.blobExists(sh.id) {
 		t.Error("content survived the confirmation of the last download")
+	}
+}
+
+// memS3 answers the S3 requests of vaultd from memory, and counts the bytes
+// of content it sends and the Range of each content request.
+type memS3 struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	ranges  []string
+	sent    int
+}
+
+func (m *memS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := r.URL.Path
+	switch {
+	case r.Method == http.MethodHead, r.URL.Query().Has("versioning"):
+		// The bucket is there, without versioning.
+	case r.Method == http.MethodPut:
+		if _, ok := m.objects[key]; ok && r.Header.Get("If-None-Match") == "*" {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			io.WriteString(w, `<Error><Code>PreconditionFailed</Code><Message>exists</Message></Error>`)
+			return
+		}
+		m.objects[key], _ = io.ReadAll(r.Body)
+		w.Header().Set("ETag", `"etag"`)
+	case r.Method == http.MethodDelete:
+		delete(m.objects, key)
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet:
+		data, ok := m.objects[key]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+			return
+		}
+		m.ranges = append(m.ranges, r.Header.Get("Range"))
+		from := 0
+		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(data)-1, len(data)))
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		n, _ := w.Write(data[from:])
+		m.sent += n
+	}
+}
+
+// A resumption reads the content from S3 at its offset, so a large one does
+// not first read and drop what the client has, while its deadline runs.
+func TestResumptionReadsS3FromItsOffset(t *testing.T) {
+	fake := &memS3{objects: map[string][]byte{}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	s3, err := blob.NewS3(context.Background(), blob.S3Config{Endpoint: srv.URL, Region: "us-east-1", Bucket: "vault",
+		AccessKeyID: "k", SecretAccessKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWith(t, func(o *Options) { o.Blobs = s3 })
+	sh := e.shared(maxTestFileBytes, 1, 3600)
+	dl, _ := e.token(sh)
+	from := maxTestFileBytes - progressBytes
+	status, rest, _ := e.contentFrom(sh.id, dl.Token, from)
+	if status != http.StatusPartialContent || !bytes.Equal(rest, sh.content[from:]) {
+		t.Fatalf("resumption: %d, %d bytes; want 206 and the content from byte %d", status, len(rest), from)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if want := fmt.Sprintf("bytes=%d-", from); len(fake.ranges) != 1 || fake.ranges[0] != want {
+		t.Errorf("content requests to S3 with Range %q, want one with %q", fake.ranges, want)
+	}
+	if fake.sent != len(rest) {
+		t.Errorf("S3 sent %d bytes for a resumption of %d", fake.sent, len(rest))
 	}
 }
 

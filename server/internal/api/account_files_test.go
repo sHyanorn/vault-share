@@ -110,7 +110,7 @@ func TestDeletingAnAccountDeletesItsFiles(t *testing.T) {
 	if ok, _ := e.store.FileExists(context.Background(), hers.id); ok {
 		t.Error("cleanup kept the record")
 	}
-	if _, err := e.blobs.Open(context.Background(), hers.id); err == nil {
+	if _, err := e.blobs.Open(context.Background(), hers.id, 0); err == nil {
 		t.Error("cleanup kept the content")
 	}
 }
