@@ -75,23 +75,27 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      # A fresh vaultd for each engine, so the tests of each have the client's
-      # whole budget.
+      # A fresh vaultd for each engine and group of tests, so each group has the
+      # client's whole budget: twelve Chromium tests on one vaultd ran out of it.
       - name: Damaged and streamed downloads and several files against a local vaultd
         run: |
           npm run build
           (cd ../server && go build -o "$RUNNER_TEMP/vaultd" ./cmd/vaultd)
           failed=0
+          n=0
           for engine in ${{ matrix.browsers }}; do
-            mkdir "$RUNNER_TEMP/data-$engine"
-            VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
-              VAULT_DATA_DIR="$RUNNER_TEMP/data-$engine" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" &
-            vaultd=$!
-            curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
-            E2E_BASE_URL=http://localhost:8080 E2E_ENGINES=$engine npx playwright test --output "test-results/$engine" \
-              -g 'damaged download|streamed download|several files' || failed=1
-            kill $vaultd
-            wait $vaultd || true
+            for tests in 'damaged download|several files' 'streamed download'; do
+              n=$((n + 1))
+              mkdir "$RUNNER_TEMP/data-$n"
+              VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
+                VAULT_DATA_DIR="$RUNNER_TEMP/data-$n" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" &
+              vaultd=$!
+              curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
+              E2E_BASE_URL=http://localhost:8080 E2E_ENGINES=$engine npx playwright test --output "test-results/$engine-$n" \
+                -g "$tests" || failed=1
+              kill $vaultd
+              wait $vaultd || true
+            done
           done
           exit $failed
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
