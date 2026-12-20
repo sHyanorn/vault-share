@@ -122,6 +122,7 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
   })
   let fail: (error: Error) => void = () => {}
   let stopped = false
+  let locked = false
   const watch = () => {
     if (stopped || worker.state === 'redundant')
       fail(new TypeError('the download worker stopped'))
@@ -136,7 +137,8 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
     await new Promise<void>((resolve, reject) => {
       fail = reject
       port1.onmessage = ({ data }) => {
-        if (data === 'ready') resolve()
+        if (data === 'locked') locked = true
+        else if (data === 'ready') resolve()
       }
       worker.postMessage({ id, name }, [port2])
       watch()
@@ -148,11 +150,10 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
   // The worker holds this lock until the page lets go of its own, so the
   // browser grants it here only if the worker stopped first (sw.ts), as
   // WebKit stops one whose record reaches a download already cancelled
-  // (D015). A worker from before this lock holds none and is not watched.
-  const workerLock = `vault-share/worker/${id}`
-  const { held = [] } = await navigator.locks.query()
-  if (held.some(({ name }) => name === workerLock))
-    void navigator.locks.request(workerLock, () => {
+  // (D015). A worker from before this lock does not say it holds one and is
+  // not watched.
+  if (locked)
+    void navigator.locks.request(`vault-share/worker/${id}`, () => {
       stopped = true
       watch()
     })

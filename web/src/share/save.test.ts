@@ -122,6 +122,8 @@ describe('stream sink', () => {
     state: ServiceWorkerState
     locking: boolean
     lock?: string
+    /** Stops at once after it says it is ready. */
+    stopsWhenReady = false
     constructor(state: ServiceWorkerState, locking = false) {
       super()
       this.state = state
@@ -131,12 +133,14 @@ describe('stream sink', () => {
       const { id, name } = (data ?? {}) as { id?: string; name?: string }
       if (!name) return
       this.opened.push(name)
+      this.port = transfer[0]
       if (this.locking) {
         this.lock = `vault-share/worker/${id}`
         held.push(this.lock)
+        this.port!.postMessage('locked')
       }
-      this.port = transfer[0]
       this.port!.postMessage('ready')
+      if (this.stopsWhenReady) this.stop()
     }
     become(state: ServiceWorkerState) {
       this.state = state
@@ -219,6 +223,14 @@ describe('stream sink', () => {
     const consumed = sink!.consume(streamOf([1, 2, 3]))
     worker.stop()
     await expect(consumed).rejects.toThrow(TypeError)
+  })
+
+  it('fails the download when its worker stops as soon as it is ready', async () => {
+    const worker = new FakeWorker('activated', true)
+    worker.stopsWhenReady = true
+    stubBrowser(registration(worker))
+    const sink = await chooseSink('a.bin')
+    await expect(sink!.consume(streamOf([1, 2, 3]))).rejects.toThrow(TypeError)
   })
 
   it('looks up the worker afresh for each download', async () => {

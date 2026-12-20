@@ -109,8 +109,11 @@ self.addEventListener('message', (event) => {
   running.add(ended)
   hold(event, ended)
   // Held until the page lets go of its own lock; the browser frees it if
-  // this worker stops first, which tells the page (save.ts).
+  // this worker stops first, which tells the page (save.ts). The page learns
+  // that it is held before it hears ready; a page from before this lock
+  // waits only for ready.
   void navigator.locks.request(`vault-share/worker/${id}`, () => {
+    port.postMessage('locked')
     port.postMessage('ready')
     return released
   })
