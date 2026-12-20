@@ -189,7 +189,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        include:
+          - os: ubuntu-latest
+            browsers: chromium webkit
+          - os: macos-15
+            browsers: webkit
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     defaults:
@@ -203,7 +207,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps webkit
+      - run: npx playwright install --with-deps ${{ matrix.browsers }}
       - run: npm run test:browsers -- --project webkit --repeat-each 100
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
