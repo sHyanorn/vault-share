@@ -997,9 +997,9 @@ test('a streamed download cancelled in the browser stops the page', async ({
   expect(await download.failure()).not.toBeNull()
 })
 
-// Once the page has taken every byte let through, no record is on its way
-// to the download, so WebKit keeps the worker too and every engine must say
-// that the download was cancelled.
+// Once the page has handed every byte let through to the download, no record
+// is on its way to it, so WebKit keeps the worker too and every engine must
+// say that the download was cancelled.
 test('a streamed download cancelled once its progress stops says so', async ({
   page,
   context,
@@ -1016,11 +1016,13 @@ test('a streamed download cancelled once its progress stops says so', async ({
   ])
   await letThrough(visit, HEADER + 3 * RECORD)
   // 1 MiB of plaintext makes 1,048,886 bytes of ciphertext, of which those
-  // let through are 19%.
+  // let through are 19%. The bar gets there as the page reads the bytes; a
+  // second later it has decrypted them and handed them on.
   await expect(visit.getByRole('progressbar')).toHaveAttribute(
     'aria-valuenow',
     '19',
   )
+  await visit.waitForTimeout(1_000)
   await download.cancel()
   await expectDiscarded(visit, `The download was cancelled. ${kept}`)
   expect(await download.failure()).not.toBeNull()
