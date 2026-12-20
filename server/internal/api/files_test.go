@@ -59,11 +59,22 @@ func newEnvHashing(t *testing.T, hashing argonParams, mutate func(*Options)) *en
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.srv = httptest.NewUnstartedServer(h)
-	e.srv.Config.WriteTimeout = time.Second // the upload handler must outlive this
-	e.srv.Start()
+	e.srv = httptest.NewServer(h)
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// shortWrites moves e to a server whose WriteTimeout is a second, which a
+// transfer must outlive (F3). e's own server has none: a request may wait
+// longer than that on the store's write lock or a hash slot, and would then
+// lose its response.
+func (e *env) shortWrites() {
+	e.t.Helper()
+	srv := httptest.NewUnstartedServer(e.srv.Config.Handler)
+	srv.Config.WriteTimeout = time.Second
+	srv.Start()
+	e.t.Cleanup(srv.Close)
+	e.srv = srv
 }
 
 // testHost is the name the test servers answer for: the address httptest
@@ -774,6 +785,7 @@ func TestUploadStartsWithinTheGrace(t *testing.T) {
 
 func TestSlowUploadStillGetsItsResponse(t *testing.T) {
 	e := newEnv(t)
+	e.shortWrites()
 	sh := e.create(1000, 1, 3600)
 	pw, done := pipeBody(t, e, sh, sh.owner)
 	if _, err := pw.Write(sh.content[:999]); err != nil {

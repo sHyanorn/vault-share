@@ -58,6 +58,7 @@ func rawUpload(t *testing.T, e *env, sh share) (net.Conn, <-chan answer) {
 func TestSlowUploadCompletes(t *testing.T) {
 	t.Parallel()
 	e := newEnvWith(t, func(o *Options) { o.MaxFileBytes = 4 << 20 })
+	e.shortWrites()
 	sh := e.create(4<<20, 1, 3600)
 	conn, answers := rawUpload(t, e, sh)
 
@@ -86,6 +87,7 @@ func TestSlowUploadCompletes(t *testing.T) {
 func TestTrickleUploadIsCut(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	e.shortWrites()
 	sh := e.create(1000, 1, 3600)
 	conn, answers := rawUpload(t, e, sh)
 
@@ -216,6 +218,7 @@ func TestDownloadsInProgressPerClient(t *testing.T) {
 		gate.Store = o.Blobs
 		o.Blobs = gate
 	})
+	e.shortWrites()
 	releaseAll := sync.OnceFunc(func() { close(gate.done) })
 	defer releaseAll()
 	sh := e.shared(100, maxDownloads, 3600)
@@ -276,6 +279,7 @@ func TestDownloadsInProgressPerClient(t *testing.T) {
 
 func TestUploadEndsWhenItsShareExpires(t *testing.T) {
 	e := newEnv(t)
+	e.shortWrites()
 	sh := e.create(1000, 1, 3600)
 	e.advance(time.Hour - 2*time.Second)
 	conn, answers := rawUpload(t, e, sh)
