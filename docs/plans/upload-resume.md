@@ -19,6 +19,17 @@ Measured on 2026-12-19 on Linux, with vaultd built from `e892faa` on the disk st
 
 At 20 Mbit/s the whole file takes 7 min 10 s, so a cut at 90% throws away 6 min 27 s and the file then takes 13 min 36 s in all. At 1 Mbit/s, where D014 puts a 1 GiB upload at 2 h 23 min, the same cut throws away 2 h 9 min. Each try also takes the file's size plus its metadata and 64 KiB from the client's storage budget of 4 GiB a day (D021) and holds that much of the quota until the pending record is purged, an hour after its creation; after four tries the client can create no 1 GiB share for about six hours, the time the budget takes to refill 1 GiB.
 
+## A finding: a pending share can live until it expires
+
+Read in vaultd at `e892faa`, not run for hours: `upload()` checks the owner token and the share's expiry and never compares the record's creation with `UploadGrace`; each request's deadline is the smaller of the time left before the share expires and 3 hours; and the purge, once a minute, skips a record whose upload holds the claim. So:
+
+1. A client creates a share that expires in 7 days.
+2. It sends the content at no less than 64 KiB a minute. After 3 hours vaultd ends the request with 400 `time_limit` and releases the claim.
+3. Within milliseconds it sends the content again from byte 0, which takes the claim before the next purge and gets another 3 hours.
+4. Repeating step 3 keeps the record pending, and its charge against the quota, until the share expires 7 days after its creation, for about 64 KiB a minute of upload.
+
+The window of the design below closes this. Capping a pending share's life in today's vaultd is a change of its own, outside this plan.
+
 ## How other tools resume uploads
 
 Read for this plan:
@@ -56,7 +67,7 @@ Concurrency. The existing claim keeps one transfer per file (D025). A resumption
 
 Limits and expiry.
 
-- Window: a pending record is purged 4 hours after its creation, where today the grace is an hour (`UploadGrace`). Four hours is the longest a pending record lives today, an hour to start the upload and 3 hours for the transfer, and it lets an upload at 1 Mbit/s that is cut after two hours be finished. Each request's deadline also stops at the end of the window, so no claim holds a record past it. The purge deletes the partial file or aborts the multipart upload.
+- Window: a pending record is purged 4 hours after its creation, and each request's deadline also stops at the end of the window, so no claim holds a record past it. Today a record that receives nothing goes after an hour (`UploadGrace`), and one whose client sends again at once after each cut can stay until the share expires (see the finding above). Four hours allow an hour to start the upload and the 3 hours a transfer may run, and they let an upload at 1 Mbit/s that is cut after two hours be finished. The purge deletes the partial file or aborts the multipart upload.
 - Unchanged: the stall cutoff of 64 KiB a minute and the 3-hour cap per request; the `expired` answer once the share expires; 20 uploads in progress per client, resumptions included (D014).
 - Quota and budget: the charge is taken at create and kept as today; a resumption charges nothing, so a 1 GiB file costs 1 GiB of the day's budget however often it is cut.
 - Leftovers: the disk sweep of `tmp/` moves its cutoff from 1 hour to the 4-hour window and so removes partials whose record went in a crash. Multipart uploads are not objects, so the orphan sweep (D032) does not see one whose id was lost in a crash; OPERATIONS.md asks operators for an `AbortIncompleteMultipartUpload` rule of one day, and D025's remark that a single request leaves no multipart state for a crash to strand no longer holds.
@@ -70,19 +81,19 @@ What it keeps, in memory and for the life of the page only: the share's id and o
 
 Records and offsets. The ciphertext is a 21-byte header and then records of 65,536 bytes: record i starts at byte 21 + 65,536 × i and holds file bytes from 65,519 × i (D012). Given an offset n from the server:
 
-- n < 21: the client sends from byte 0, with the header built again from the kept salt.
+- n < 21, where a disk partial holds part of the header: the client builds the header again from the kept salt and sends it from byte n, then the records.
 - otherwise i = ⌊(n − 21) / 65,536⌋ and the client skips (n − 21) mod 65,536 bytes: it seals records from i with the same key and salt, drops the skipped bytes of record i and sends the rest. The same key, nonce (the nonce base XOR i) and plaintext give the same bytes, so the joined ciphertext equals what one request would have sent. A single file is read from `file.slice(65,519 × i)` into an encrypter that starts at record i without a header, a second new option in `ece.ts`. A zip (D041) is packed afresh and its first 65,519 × i bytes dropped before encryption; client-zip 2.6.0 writes the same bytes for the same File objects, which a test must show.
 
 A changed file. Sealing record i again over other plaintext reuses its nonce, which shows the server the XOR of the two plaintexts and lets it forge a tag for that record under AES-GCM. Two guards cover it. The File API fails a read of a file that changed since it was picked with `NotReadableError` ("snapshot state"), and the client compares each record it seals again with the tag kept from the first pass and stops before sending one that differs. The page then says the file changed during the upload.
 
 Retry. On a network failure, or a 409 while vaultd ends the old request, the page asks for the offset and sends the rest, waiting a second and then twice as long after each try that stored no new byte, up to 30 seconds, as downloads do (D014). It stops at a 400, 404 or 429, or when the user cancels. The progress bar carries on from the offset, and the page says it is reconnecting while it waits. Try again stays for uploads the server refused, and still makes a new share.
 
-A first step needs no server change: on a cut, send the same share again from byte 0 once vaultd has ended the cut request, which the measurement shows it accepts. That keeps the link and the storage budget, though not the time.
+A first step needs no server change: on a cut, send the same share again from byte 0 once vaultd has ended the cut request, which the measurement shows it accepts. The encrypter draws a fresh salt for it, as it does today, so even a file changed in between seals no record under a nonce used before. That keeps the link and the storage budget, though not the time.
 
 ### Changes to the threat model
 
 - Partial ciphertext stays on the server up to 4 hours after a cut, where today it goes at once. It is ciphertext, and its length was known from the create.
-- A pending record holds its share of the quota up to 4 hours without a connection, where today it holds it an hour, or 4 hours for a client that keeps a transfer alive at 64 KiB a minute. The per-client budget still bounds how much one client reserves (D021), and the window counts from creation, so no series of resumptions extends it (draft section 20.5).
+- A pending record holds its share of the quota for at most 4 hours after its creation, with or without a connection. Today it holds it an hour when nothing arrives, and until the share expires, up to 7 days, for a client that keeps a transfer running at 64 KiB a minute and sends again at once after each cut (the finding above). The per-client budget still bounds how much one client reserves (D021), and the window counts from creation, so no series of resumptions extends it (draft section 20.5).
 - The owner token also reads the offset and appends. Whoever holds it can already delete the share or send its content (D014); appending garbage gives what sending garbage gives today, a file that fails to decrypt.
 - A server that reports an offset too low receives the same bytes again and learns nothing; one that reports it too high gets a file with a gap, which fails to decrypt at download, as a file whose bytes a server dropped does today.
 - Nonce reuse through a changed file is a new risk, closed by the two guards above. A new row records it.
@@ -111,4 +122,4 @@ Estimates from the size of today's code, with tests:
 
 Draft, not in force; D015 is unchanged until an entry of this form is added to it.
 
-- Update (draft): a cut upload was lost: vaultd removed what had arrived, and the page's Try again made a new share and sent the file from its first byte, so at 20 Mbit/s a cut at 90% of a 1 GiB file threw away 6 min 27 s and took a further 1 GiB of the day's 4 GiB storage budget. vaultd now keeps what it has stored of a pending share, on disk in a partial file and on S3 as the parts of a multipart upload, reports it with `HEAD /api/v1/files/{id}/content` as `Upload-Offset`, and takes the rest with `PATCH` at that offset under the owner token, answering any other offset with 409 and the right one; a pending share is purged 4 hours after its creation instead of 1. While the page stays open it resumes a cut upload from that offset, waiting a second and then twice as long after each try that stored nothing, up to 30 seconds, as downloads do. It slices the ciphertext Blob, or seals the file again from the record that holds the offset with the same key and salt and compares each record's tag with the first pass, so a file changed on disk stops the upload before a nonce carries other data. An upload is not resumed after the page closes, and Try again still makes a new share.
+- Update (draft): a cut upload was lost: vaultd removed what had arrived, and the page's Try again made a new share and sent the file from its first byte, so at 20 Mbit/s a cut at 90% of a 1 GiB file threw away 6 min 27 s and took a further 1 GiB of the day's 4 GiB storage budget. vaultd now keeps what it has stored of a pending share, on disk in a partial file and on S3 as the parts of a multipart upload, reports it with `HEAD /api/v1/files/{id}/content` as `Upload-Offset`, and takes the rest with `PATCH` at that offset under the owner token, answering any other offset with 409 and the right one; a pending share is purged 4 hours after its creation, and no transfer runs past that, where a client that sent the content again at once after each cut kept its share pending until the share expired. While the page stays open it resumes a cut upload from that offset, waiting a second and then twice as long after each try that stored nothing, up to 30 seconds, as downloads do. It slices the ciphertext Blob, or seals the file again from the record that holds the offset with the same key and salt and compares each record's tag with the first pass, so a file changed on disk stops the upload before a nonce carries other data. An upload is not resumed after the page closes, and Try again still makes a new share.
