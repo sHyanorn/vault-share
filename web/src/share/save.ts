@@ -185,7 +185,7 @@ async function workerSink(worker: ServiceWorker, name: string): Promise<Sink> {
             } else if (data === 'closed') {
               resolve()
             } else if (data === 'cancelled') {
-              reject(new DOMException('cancelled', 'AbortError'))
+              reject(new TypeError('the download worker stopped'))
             }
           }
           watch()
