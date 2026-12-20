@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import {
+  errors,
   expect,
   test,
   type Browser,
@@ -42,8 +43,34 @@ async function share(
   content: Buffer,
   options: Options = {},
 ) {
-  await page.goto('/')
+  await firstLoad(page, '/')
   return createLink(page, name, content, options)
+}
+
+/**
+ * Loads url in a page that has loaded nothing yet. The response asks for
+ * cross-origin isolation (D016), so WebKit moves the page to a new process;
+ * when the old process reports the start of its load after that move began,
+ * WebKit takes it for a new load and drops the one in the new process, and
+ * the page never commits. Such a load is started again, once, and the test
+ * notes it.
+ */
+async function firstLoad(page: Page, url: string) {
+  try {
+    await page.goto(url, { waitUntil: 'commit', timeout: 10_000 })
+  } catch (error) {
+    if (
+      test.info().project.name !== 'webkit' ||
+      !(error instanceof errors.TimeoutError)
+    )
+      throw error
+    test.info().annotations.push({
+      type: 'webkit dropped the first load',
+      description: url,
+    })
+    await page.goto(url, { waitUntil: 'commit' })
+  }
+  await page.waitForLoadState()
 }
 
 /** Shares a file from the upload page as it stands. */
@@ -351,7 +378,7 @@ test('a streamed download holds no whole copy of the file in memory', async ({
       const path = join(dir, `${mib}.bin`)
       await writeRandomFile(path, mib)
       const page = await uploader.newPage({ baseURL, ignoreHTTPSErrors: true })
-      await page.goto('/')
+      await firstLoad(page, '/')
       await page.setInputFiles('input[type=file]', path)
       await page.getByRole('button', { name: 'Create link' }).click()
       await expect(page.getByText('Your link is ready')).toBeVisible({
@@ -383,7 +410,7 @@ test('a streamed download holds no whole copy of the file in memory', async ({
         delete (globalThis as { showSaveFilePicker?: unknown })
           .showSaveFilePicker
       })
-      await page.goto(link)
+      await firstLoad(page, link)
       const [file] = await Promise.all([
         page.waitForEvent('download'),
         page.getByRole('button', { name: 'Download' }).click(),
@@ -426,7 +453,7 @@ test('a streamed download falls back to a Blob without a service worker', async 
     delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker
   })
   const recipient = await context.newPage()
-  await recipient.goto(link)
+  await firstLoad(recipient, link)
   const [file] = await Promise.all([
     recipient.waitForEvent('download'),
     recipient.getByRole('button', { name: 'Download' }).click(),
@@ -449,7 +476,7 @@ test('a streamed download falls back to a Blob without Web Locks', async ({
       .randomUUID
   })
   const recipient = await context.newPage()
-  await recipient.goto(link)
+  await firstLoad(recipient, link)
   const [file] = await Promise.all([
     recipient.waitForEvent('download'),
     recipient.getByRole('button', { name: 'Download' }).click(),
@@ -517,7 +544,7 @@ test('several files go up as one zip that unzip opens', async ({
     },
     { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: randomBytes(3_000) },
   ]
-  await page.goto('/')
+  await firstLoad(page, '/')
   await page.setInputFiles('input[type=file]', files)
   const name = 'report.pdf and 1 more.zip'
   await expect(page.getByText(name)).toBeVisible()
@@ -528,7 +555,7 @@ test('several files go up as one zip that unzip opens', async ({
   const link = await page.locator('.share-link code').first().textContent()
 
   const recipient = await context.newPage()
-  await recipient.goto(link!)
+  await firstLoad(recipient, link!)
   await expect(recipient.getByRole('heading', { name })).toBeVisible()
   const zip = await download(recipient)
   const dir = await mkdtemp(join(tmpdir(), 'vault-share-'))
@@ -655,7 +682,7 @@ async function openDamaged(
       body: damage(await response.body()),
     })
   })
-  await page.goto(link)
+  await firstLoad(page, link)
 }
 
 /** What follows the cause of a failed streamed download (D015). */
@@ -837,7 +864,7 @@ test('a streamed download fails when its page closes', async ({
   test.skip(browserName === 'firefox', 'Firefox saves a Blob (D015)')
   const { link } = await share(page, 'notes.bin', randomBytes(1 << 20))
   const visit = await context.newPage()
-  await visit.goto(link)
+  await firstLoad(visit, link)
   await holdContent(visit)
   const [download] = await Promise.all([
     visit.waitForEvent('download'),
@@ -863,7 +890,7 @@ test('a streamed download fails when its service worker is replaced', async ({
   const content = randomBytes(1 << 20)
   const { link } = await share(page, 'notes.bin', content, { downloads: 2 })
   const visit = await context.newPage()
-  await visit.goto(link)
+  await firstLoad(visit, link)
   await holdContent(visit)
   const [download] = await Promise.all([
     visit.waitForEvent('download'),
@@ -895,7 +922,7 @@ test('a streamed download fails when its service worker stops', async ({
   test.skip(browserName !== 'chromium', 'only Chromium stops it on request')
   const { link } = await share(page, 'notes.bin', randomBytes(1 << 20))
   const visit = await context.newPage()
-  await visit.goto(link)
+  await firstLoad(visit, link)
   await holdContent(visit)
   const [download] = await Promise.all([
     visit.waitForEvent('download'),
@@ -923,7 +950,7 @@ test('a streamed download cancelled in the browser stops the page', async ({
   const name = "Notes (final) résumé's.bin"
   const { link } = await share(page, name, randomBytes(1 << 20))
   const visit = await context.newPage()
-  await visit.goto(link)
+  await firstLoad(visit, link)
   await holdContent(visit)
   const [download] = await Promise.all([
     visit.waitForEvent('download'),
