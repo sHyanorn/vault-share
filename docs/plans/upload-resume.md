@@ -28,7 +28,7 @@ Read in vaultd at `e892faa`, not run for hours: `upload()` checks the owner toke
 3. Within milliseconds it sends the content again from byte 0, which takes the claim before the next purge and gets another 3 hours.
 4. Repeating step 3 keeps the record pending, and its charge against the quota, until the share expires 7 days after its creation, for about 64 KiB a minute of upload.
 
-Fixed since this plan was written: vaultd refuses with 404 an upload that starts an hour or more after the create, as the purge would have left the share, so a pending share lives at most that hour and the 3 hours of one transfer (D021). The window of the design below keeps a bound of 4 hours and lets a resumption start later.
+Fixed in `6c3d8e1`: vaultd refuses with 404 an upload that starts an hour or more after the create, as the purge would have left the share, so a pending share lives at most that hour and the 3 hours of one transfer (D021). The window of the design below keeps a bound of 4 hours and lets a resumption start later.
 
 ## How other tools resume uploads
 
