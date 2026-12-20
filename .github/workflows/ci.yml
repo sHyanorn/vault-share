@@ -352,9 +352,10 @@ jobs:
       - if: always()
         run: docker compose down --volumes
   # The README's development commands, read from README.md, run in the
-  # checkout with npm run dev in the background, so the job goes on. Their
-  # output goes to a file, which the servers they leave running hold open.
-  # A file shared through Vite's page must then download whole.
+  # checkout with npm run dev in the background, so the job goes on, and
+  # without CI set, as on a developer's machine, where the S3 tests skip.
+  # Their output goes to a file, which the servers they leave running hold
+  # open. A file shared through Vite's page must then download whole.
   dev:
     runs-on: ubuntu-latest
     steps:
@@ -374,7 +375,7 @@ jobs:
             | sed 's/npm run dev$/{ npm run dev \& }/' > "$RUNNER_TEMP/dev.sh"
           cat "$RUNNER_TEMP/dev.sh"
           code=0
-          bash -e "$RUNNER_TEMP/dev.sh" > "$RUNNER_TEMP/dev.log" 2>&1 || code=$?
+          env -u CI bash -e "$RUNNER_TEMP/dev.sh" > "$RUNNER_TEMP/dev.log" 2>&1 || code=$?
           cat "$RUNNER_TEMP/dev.log"
           test "$code" -eq 0
           curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8080/healthz > /dev/null
