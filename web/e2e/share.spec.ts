@@ -997,6 +997,35 @@ test('a streamed download cancelled in the browser stops the page', async ({
   expect(await download.failure()).not.toBeNull()
 })
 
+// Once the page has taken every byte let through, no record is on its way
+// to the download, so WebKit keeps the worker too and every engine must say
+// that the download was cancelled.
+test('a streamed download cancelled once its progress stops says so', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName === 'firefox', 'Firefox saves a Blob (D015)')
+  const { link } = await share(page, 'notes.bin', randomBytes(1 << 20))
+  const visit = await context.newPage()
+  await firstLoad(visit, link)
+  await holdContent(visit)
+  const [download] = await Promise.all([
+    visit.waitForEvent('download'),
+    visit.getByRole('button', { name: 'Download' }).click(),
+  ])
+  await letThrough(visit, HEADER + 3 * RECORD)
+  // 1 MiB of plaintext makes 1,048,886 bytes of ciphertext, of which those
+  // let through are 19%.
+  await expect(visit.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '19',
+  )
+  await download.cancel()
+  await expectDiscarded(visit, `The download was cancelled. ${kept}`)
+  expect(await download.failure()).not.toBeNull()
+})
+
 test('a link without its key is refused before anything is fetched', async ({
   page,
 }) => {
