@@ -184,69 +184,6 @@ jobs:
           for build in *; do
             diff web-build-node-alpine-amd64/hashes.txt "$build/hashes.txt"
           done
-  # Temporary: the WebKit job's tests, 100 times on each runner.
-  webkit-repeat:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            browsers: chromium webkit
-          - os: macos-15
-            browsers: webkit
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.23.5
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps ${{ matrix.browsers }}
-      - run: npm run test:browsers -- --project webkit --repeat-each 100
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
-      - name: The WebKit tests against a fresh vaultd, 100 times
-        run: |
-          npm run build
-          (cd ../server && go build -o "$RUNNER_TEMP/vaultd" ./cmd/vaultd)
-          failed=0
-          for run in $(seq 1 100); do
-            mkdir "$RUNNER_TEMP/data-$run"
-            VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 \
-              VAULT_DATA_DIR="$RUNNER_TEMP/data-$run" VAULT_WEB_DIR="$PWD/dist" "$RUNNER_TEMP/vaultd" >> vaultd.log 2>&1 &
-            vaultd=$!
-            curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
-            E2E_BASE_URL=http://localhost:8080 E2E_ENGINES=webkit PLAYWRIGHT_JSON_OUTPUT_NAME="results-$run.json" \
-              npx playwright test --output "test-results/$run" --reporter=line,json \
-              -g 'damaged download|streamed download|several files' || failed=1
-            kill $vaultd
-            wait $vaultd || true
-            rm -rf "$RUNNER_TEMP/data-$run"
-          done
-          echo "runs with a failure: $(jq -s '[.[] | select(.stats.unexpected > 0)] | length' results-*.json)"
-          jq -s '[.[].stats] | {expected: (map(.expected) | add), unexpected: (map(.unexpected) | add), flaky: (map(.flaky) | add), skipped: (map(.skipped) | add)}' results-*.json
-          echo "failed tests whose error names page.goto: $(jq -s '[.. | objects | select(has("status") and has("errors") and .status != "passed" and .status != "skipped") | select(any(.errors[]; (.message // "") | test("page.goto")))] | length' results-*.json)"
-          echo "annotations:"
-          jq -rs '[.. | objects | select(has("retry") and has("annotations")) | .annotations[]? | "\(.type): \(.description[0:40])"] | group_by(.) | map("\(length) \(.[0])") | .[]' results-*.json
-          echo "429 answers: $(grep -c '"status":429' vaultd.log || true)"
-          exit $failed
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: webkit-repeat-${{ matrix.os }}
-          path: |
-            web/test-results
-            web/results-*.json
-            web/vaultd.log
-          if-no-files-found: ignore
   semgrep:
     runs-on: ubuntu-latest
     steps:
