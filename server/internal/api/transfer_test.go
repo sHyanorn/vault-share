@@ -30,7 +30,9 @@ type answer struct {
 
 // rawUpload sends the headers of an upload of sh's content and returns the
 // connection for its body, and a channel that gets the answer as soon as it
-// arrives, also while the body is still being sent.
+// arrives, also while the body is still being sent. The headers ask for
+// 100 Continue, so an upload refused before its body is read is answered at
+// once, where without it the server would wait for the whole body.
 func rawUpload(t *testing.T, e *env, sh share) (net.Conn, <-chan answer) {
 	t.Helper()
 	conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
@@ -38,11 +40,15 @@ func rawUpload(t *testing.T, e *env, sh share) (net.Conn, <-chan answer) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	fmt.Fprintf(conn, "PUT /api/v1/files/%s/content HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n",
+	fmt.Fprintf(conn, "PUT /api/v1/files/%s/content HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n",
 		sh.id, testHost, sh.owner, len(sh.content))
 	answers := make(chan answer, 1)
 	go func() {
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		r := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(r, nil)
+		for err == nil && resp.StatusCode == http.StatusContinue {
+			resp, err = http.ReadResponse(r, nil)
+		}
 		if err != nil {
 			close(answers)
 			return
@@ -145,7 +151,11 @@ func TestUploadsInProgressPerClient(t *testing.T) {
 		sh := e.create(1000, 1, 3600)
 		conn, answers := rawUpload(t, e, sh)
 		_, _ = conn.Write(sh.content[:500])
-		<-started
+		select {
+		case <-started:
+		case a := <-answers:
+			t.Fatalf("upload refused before it reached storage: %d %s", a.status, a.code)
+		}
 		uploads = append(uploads, held{sh, conn, answers})
 	}
 

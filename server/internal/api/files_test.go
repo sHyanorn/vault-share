@@ -707,12 +707,26 @@ func newHeldEnv(t *testing.T) (*env, *heldBlobs) {
 	return e, held
 }
 
+// uploadHeld starts the upload of sh's content and returns once it waits in
+// Put, with a channel for its status. An upload refused before it reaches
+// Put fails the test with its status.
+func (b *heldBlobs) uploadHeld(t *testing.T, e *env, sh share) <-chan int {
+	t.Helper()
+	status := make(chan int, 1)
+	go func() { status <- e.upload(sh, sh.owner, sh.content) }()
+	select {
+	case <-b.held:
+		return status
+	case s := <-status:
+		t.Fatalf("upload refused before it reached storage: %d", s)
+		return nil
+	}
+}
+
 func TestOneUploadAtATimePerFile(t *testing.T) {
 	e, held := newHeldEnv(t)
 	sh := e.create(1000, 1, 3600)
-	first := make(chan int, 1)
-	go func() { first <- e.upload(sh, sh.owner, sh.content) }()
-	<-held.held
+	first := held.uploadHeld(t, e, sh)
 	if status := e.upload(sh, sh.owner, randomBytes(1000)); status != http.StatusConflict {
 		t.Errorf("upload while another is in flight: %d", status)
 	}
@@ -729,9 +743,7 @@ func TestOneUploadAtATimePerFile(t *testing.T) {
 func TestNoDeleteDuringUpload(t *testing.T) {
 	e, held := newHeldEnv(t)
 	sh := e.create(1000, 1, 3600)
-	done := make(chan int, 1)
-	go func() { done <- e.upload(sh, sh.owner, sh.content) }()
-	<-held.held
+	done := held.uploadHeld(t, e, sh)
 	if status := e.remove(sh.id, sh.owner); status != http.StatusConflict {
 		t.Errorf("delete during the upload: %d", status)
 	}
@@ -750,9 +762,7 @@ func TestNoDeleteDuringUpload(t *testing.T) {
 func TestCleanupWaitsForARunningUpload(t *testing.T) {
 	e, held := newHeldEnv(t)
 	sh := e.create(1000, 1, 86400)
-	first := make(chan int, 1)
-	go func() { first <- e.upload(sh, sh.owner, sh.content) }()
-	<-held.held
+	first := held.uploadHeld(t, e, sh)
 	// Past the upload grace, but the upload still runs.
 	e.advance(2 * time.Hour)
 	if err := e.job.Run(context.Background()); err != nil {
