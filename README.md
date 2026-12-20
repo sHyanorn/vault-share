@@ -75,10 +75,11 @@ Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
 
 ```bash
 (cd server && go test -race ./...)
+(cd server && VAULT_BASE_URL=http://localhost:5173 go run ./cmd/vaultd) &
 cd web && npm ci && npm test && npm run dev
 ```
 
-Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open. With the stack running, `npx playwright install chromium` (once) and `npm run e2e` in `web/` run the end-to-end tests against `https://localhost`; `E2E_BASE_URL` tests another address. The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run the security checks.
+Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards. Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open. With the stack running, `npx playwright install chromium` (once) and `npm run e2e` in `web/` run the end-to-end tests against `https://localhost`; `E2E_BASE_URL` tests another address. The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run the security checks.
 
 ## Limits
 
