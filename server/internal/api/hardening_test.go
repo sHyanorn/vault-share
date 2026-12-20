@@ -339,17 +339,23 @@ func TestLockoutCoversTheWholeIPv6Prefix(t *testing.T) {
 	}
 }
 
-// fill drives n fresh keys with the clock advancing a millisecond per key,
-// so the once-a-minute sweep runs; it stops at the first key past the deadline.
-func fill(t *testing.T, n int, now *time.Time, insert func(key string)) {
+// fill drives n fresh keys into tb with the clock advancing a millisecond per
+// key, so the once-a-minute sweep runs. Sweeping on every insert took
+// minutes here, so it stops at the first key by which the sweeps have looked
+// at more entries than one per key and one full table.
+func fill[V any](t *testing.T, n int, now *time.Time, tb *table[V], insert func(key string)) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for i := 0; i < n; i++ {
+	looked := 0
+	stale := tb.stale
+	tb.stale = func(v V, at time.Time) bool {
+		looked++
+		return stale(v, at)
+	}
+	for i := 1; i <= n; i++ {
 		*now = now.Add(time.Millisecond)
 		insert(strconv.Itoa(i))
-		// Quadratic sweeping took minutes here; bounded inserts take well under a second.
-		if i%1000 == 0 && time.Now().After(deadline) {
-			t.Fatalf("%d fresh keys took over 10s", i)
+		if looked > i+maxEntries {
+			t.Fatalf("the sweeps looked at %d entries for %d fresh keys", looked, i)
 		}
 	}
 }
@@ -357,7 +363,7 @@ func fill(t *testing.T, n int, now *time.Time, insert func(key string)) {
 func TestLimiterTableStaysBounded(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	set := newLimiterSet(Budget{PerMinute: 60, Burst: 1}, func() time.Time { return now })
-	fill(t, 3*maxEntries, &now, func(key string) { set.allow(key) })
+	fill(t, 3*maxEntries, &now, &set.table, func(key string) { set.allow(key) })
 	if n := len(set.table.entries); n > maxEntries {
 		t.Errorf("%d entries, cap %d", n, maxEntries)
 	}
@@ -374,7 +380,7 @@ func TestLimiterTableStaysBounded(t *testing.T) {
 func TestLockoutTableStaysBounded(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	l := newLockouts(lockoutFailures, func() time.Time { return now })
-	fill(t, 3*maxEntries, &now, func(key string) {
+	fill(t, 3*maxEntries, &now, &l.table, func(key string) {
 		if try, _ := l.admit(key + "|file"); try != nil {
 			try.fail()
 		}
