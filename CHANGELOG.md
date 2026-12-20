@@ -22,6 +22,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 - A download token is spent when the recipient's browser confirms with `DELETE /api/v1/files/{id}/content?token=` that the file arrived whole, or when it expires, instead of once a transfer has sent the content, so a one-download link survives a cut at any point of the download. Until then the token fetches the ciphertext again, within the 6 hours 5 minutes after its issue that 1.1.0 already allowed. A client of 1.1.0 or before never confirms, and its file stays until the token expires, 3 hours and 5 minutes after it was issued (a14e7ad, 03744ca; D014).
 - A download resumed from byte N reads the content from that byte. It used to read the first N bytes and drop them while the transfer's deadline ran, so on a slow S3 service a large file could not be resumed at all. S3 is now asked for `Range: bytes=N-`, and the disk store seeks (a704e82; D014).
 - The 429 for too many uploads or downloads in progress carries `Retry-After: 60`, the longest a transfer that moves nothing keeps its place, as the 429 of the request budgets carries one (bd23005; D014).
+- An upload that starts an hour or more after its share was created gets 404, as the share would have been purged by then. A client that sent the content again at once after each cut could keep a share pending, and its charge against the storage quota, until the share expired, up to seven days (D021).
 
 ### Client manifest
 

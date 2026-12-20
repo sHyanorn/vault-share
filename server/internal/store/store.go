@@ -27,7 +27,9 @@ var migrations embed.FS
 // ErrNotFound is returned for an id that has no record.
 var ErrNotFound = errors.New("not found")
 
-// UploadGrace is how long a record may wait for its content before it is purged.
+// UploadGrace is how long a record may wait for its content before it is
+// purged. An upload must start within it, and the purge keeps a record past
+// it only while its upload runs.
 const UploadGrace = time.Hour
 
 // Store is a SQLite-backed file record store.

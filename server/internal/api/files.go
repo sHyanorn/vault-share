@@ -172,6 +172,13 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The purge removes a record still pending UploadGrace after its
+	// creation, and no upload starts later, so no pending record outlives
+	// UploadGrace and one transfer (D021).
+	if !h.now().Before(f.CreatedAt.Add(store.UploadGrace)) {
+		notFound(w, r)
+		return
+	}
 	if r.ContentLength >= 0 && r.ContentLength != f.SizeBytes {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body size differs from the declared size")
 		return

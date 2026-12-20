@@ -756,6 +756,22 @@ func TestCleanupWaitsForARunningUpload(t *testing.T) {
 	}
 }
 
+// A record waits UploadGrace for its content however long its share has to
+// run, so no series of uploads keeps it, and its quota charge, for days.
+func TestUploadStartsWithinTheGrace(t *testing.T) {
+	e := newEnv(t)
+	inTime := e.create(1000, 1, 604800)
+	late := e.create(1000, 1, 604800)
+	e.advance(store.UploadGrace - time.Second)
+	if status := e.upload(inTime, inTime.owner, inTime.content); status != http.StatusNoContent {
+		t.Errorf("upload a second before the grace ends: %d", status)
+	}
+	e.advance(6 * 24 * time.Hour)
+	if status := e.upload(late, late.owner, late.content); status != http.StatusNotFound {
+		t.Errorf("upload 6 days after the create of a 7-day share: %d", status)
+	}
+}
+
 func TestSlowUploadStillGetsItsResponse(t *testing.T) {
 	e := newEnv(t)
 	sh := e.create(1000, 1, 3600)
