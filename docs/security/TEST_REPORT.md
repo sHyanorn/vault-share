@@ -364,7 +364,7 @@ NODE_PATH=web/node_modules node scripts/browser_checks.cjs https://localhost sho
 
 To check vaultd alone, start it with `VAULT_BASE_URL` set to the address the script targets, such as `http://127.0.0.1:8090`. The API answers only for that host.
 
-CI runs both scripts, and the end-to-end tests in `web/e2e`, against the Compose stack on every push.
+CI runs both scripts and the README's end-to-end commands against the Compose stack on every push, and the damaged-download and streamed-download tests in each browser engine against a vaultd of their own.
 
 The black-box script refuses non-local targets unless `--remote` confirms that the instance is yours. It creates test files and deletes them afterwards, locks one of them, and uses up the client's create budget.
 

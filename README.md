@@ -79,7 +79,16 @@ Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
 cd web && npm ci && npm test && npm run dev
 ```
 
-Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards. Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open. With the stack running, `npx playwright install chromium` (once) and `npm run e2e` in `web/` run the end-to-end tests against `https://localhost`; `E2E_BASE_URL` tests another address. The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run the security checks.
+Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards. Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open.
+
+With the stack running, these commands in `web/` install Chromium for Playwright (once) and run the end-to-end tests against `https://localhost`, or the address in `E2E_BASE_URL`. They leave out the damaged-download and streamed-download tests, which each need a fresh vaultd and run in CI's browsers job:
+
+```bash
+npx playwright install chromium
+npm run e2e -- --grep-invert 'damaged download|streamed download'
+```
+
+The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run the security checks.
 
 ## Limits
 
