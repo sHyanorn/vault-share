@@ -95,10 +95,12 @@ func TestTrickleUploadIsCut(t *testing.T) {
 	e := newEnv(t)
 	e.shortWrites()
 	sh := e.create(1000, 1, 3600)
+	// The server starts the minute once it has the headers, which can be
+	// before rawUpload returns, so the wait counts from before they are sent.
+	began := time.Now()
 	conn, answers := rawUpload(t, e, sh)
 
 	// A byte every 10 s: no whole record arrives within a minute.
-	began := time.Now()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	for sent := 0; time.Since(began) < transferGrace+20*time.Second; sent++ {
