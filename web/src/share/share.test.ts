@@ -15,10 +15,12 @@ import {
 import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import { ApiError } from '../http.ts'
 import * as api from './api.ts'
+import { fakeLocks, fakeStorage } from './kept.testutil.ts'
 import { parseLocation } from './link.ts'
 import type { Sink } from './save.ts'
 import {
   UnreadableFileError,
+  canStartOver,
   downloadShare,
   openShare,
   uploadFile,
@@ -384,6 +386,111 @@ describe('downloadShare', () => {
     const { sink, chunks } = memorySink()
     await downloadShare(info, sink, () => {})
     expect(new Uint8Array(chunks.flatMap((c) => [...c]))).toEqual(plaintext)
+  })
+})
+
+describe('a download that did not finish', () => {
+  const id = 'AAAAAAAAAAAAAAAAAAAAAA'
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', fakeStorage())
+    vi.stubGlobal('navigator', { locks: fakeLocks() })
+    vi.mocked(api.requestDownload).mockResolvedValue({
+      token: 'tok',
+      downloads_left: 0,
+    })
+    vi.mocked(api.confirmDownload).mockResolvedValue()
+  })
+
+  /** Opens the link and fails to download it with error. */
+  async function failWith(
+    secret: Uint8Array<ArrayBuffer>,
+    ciphertext: Uint8Array<ArrayBuffer>,
+    error: unknown,
+  ) {
+    vi.mocked(api.downloadContent).mockResolvedValueOnce(streamOf(ciphertext))
+    const info = await openShare(id, secret)
+    const { sink } = memorySink()
+    sink.consume = () => Promise.reject(error)
+    await expect(downloadShare(info, sink, () => {})).rejects.toBe(error)
+  }
+
+  it('starts over in a new tab with its token, and is then forgotten', async () => {
+    const { secret, plaintext, ciphertext } = await sharedFile()
+    await failWith(
+      secret,
+      ciphertext,
+      new DOMException('cancelled', 'AbortError'),
+    )
+    expect(canStartOver(id)).toBe(true)
+
+    // The link is used up, so the server says nothing more about it.
+    vi.mocked(api.getMeta).mockRejectedValue(new ApiError(404, 'not_found'))
+    vi.mocked(api.requestDownload).mockClear()
+    vi.mocked(api.downloadContent).mockResolvedValueOnce(streamOf(ciphertext))
+    const info = await openShare(id, secret)
+    expect(info).toMatchObject({ name: 'hello.txt', downloadsLeft: null })
+    const { sink, chunks } = memorySink()
+    const granted = vi.fn()
+    await downloadShare(info, sink, () => {}, granted)
+    expect(new Uint8Array(chunks.flatMap((c) => [...c]))).toEqual(plaintext)
+    expect(granted).not.toHaveBeenCalled()
+    expect(api.requestDownload).not.toHaveBeenCalled()
+    expect(vi.mocked(api.downloadContent).mock.lastCall!.slice(0, 2)).toEqual([
+      id,
+      'tok',
+    ])
+    expect(api.confirmDownload).toHaveBeenCalledExactlyOnceWith(id, 'tok')
+    expect(canStartOver(id)).toBe(false)
+    await expect(openShare(id, secret)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('takes a new download when the server refuses the token', async () => {
+    const { secret, plaintext, ciphertext } = await sharedFile()
+    await failWith(secret, ciphertext, new TypeError('interrupted'))
+    vi.mocked(api.downloadContent)
+      .mockRejectedValueOnce(new ApiError(404, 'not_found'))
+      .mockResolvedValueOnce(streamOf(ciphertext))
+    const info = await openShare(id, secret)
+    const { sink, chunks } = memorySink()
+    await downloadShare(info, sink, () => {})
+    expect(new Uint8Array(chunks.flatMap((c) => [...c]))).toEqual(plaintext)
+    expect(api.requestDownload).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not kept when the file is damaged or gone', async () => {
+    const { secret, ciphertext } = await sharedFile()
+    for (const error of [
+      new Error('record authentication failed'),
+      new ApiError(404, 'not_found'),
+    ]) {
+      await failWith(secret, ciphertext, error)
+      expect(canStartOver(id)).toBe(false)
+    }
+  })
+
+  it('is not kept where storage is refused', async () => {
+    const { secret, ciphertext } = await sharedFile()
+    vi.stubGlobal('localStorage', undefined)
+    await failWith(secret, ciphertext, new TypeError('interrupted'))
+    expect(canStartOver(id)).toBe(false)
+  })
+
+  it('leaves no key in storage', async () => {
+    const { secret, ciphertext } = await sharedFile()
+    await failWith(secret, ciphertext, new TypeError('interrupted'))
+    const [stored, ...others] = Object.values({ ...localStorage })
+    expect(others).toEqual([])
+    expect(Object.keys(JSON.parse(stored!) as object)).toEqual([
+      'token',
+      'meta',
+      'size',
+      'expires',
+    ])
+    const { fileKey, authKey } = await deriveKeys(secret)
+    for (const key of [secret, fileKey, await exportAuthKey(authKey)])
+      expect(stored).not.toContain(toBase64Url(key))
+    expect(stored).not.toContain('hello.txt')
   })
 })
 

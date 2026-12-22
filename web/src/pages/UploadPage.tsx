@@ -27,6 +27,7 @@ import { MAX_FILES, packFiles } from '../share/zip.ts'
 import { Button, Hero, Progress, Segmented, Stepper } from '../ui/controls.tsx'
 import { copyText, useCopy } from '../ui/copy.ts'
 import { describeError } from '../ui/errors.ts'
+import { useLeaveWarning } from '../ui/leave.ts'
 import { CheckIcon, FileIcon, LinkOffIcon, UploadIcon } from '../ui/icons.tsx'
 import { Link } from '../ui/RouterProvider.tsx'
 
@@ -58,6 +59,8 @@ export default function UploadPage() {
   const account = useAccount()
   // An opened field left empty means no password.
   const shortPassword = Boolean(password) && passwordTooShort(password!)
+
+  useLeaveWarning(phase.kind === 'working')
 
   useEffect(() => {
     // Without an answer the server still refuses a file over its limit.

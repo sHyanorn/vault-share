@@ -17,6 +17,13 @@ import {
 } from '../crypto/index.ts'
 import { ApiError } from '../http.ts'
 import * as api from './api.ts'
+import {
+  claimDownload,
+  forgetDownload,
+  keepDownload,
+  keptDownload,
+  unfinishedDownload,
+} from './kept.ts'
 import { buildDeleteLink, buildLink } from './link.ts'
 import type { Sink } from './save.ts'
 
@@ -176,7 +183,12 @@ export interface ShareInfo {
   name: string
   size: number
   ciphertextSize: number
-  downloadsLeft: number
+  /**
+   * What the link still allows. Null for a download this browser began and
+   * did not finish, which it can start over without spending another.
+   */
+  downloadsLeft: number | null
+  /** When the link expires, or the unfinished download. */
   expiresAt: Date
   keys: DerivedKeys
 }
@@ -185,7 +197,13 @@ export async function openShare(
   id: string,
   secret: Uint8Array<ArrayBuffer>,
 ): Promise<ShareInfo> {
-  const [keys, meta] = await Promise.all([deriveKeys(secret), api.getMeta(id)])
+  const kept = await unfinishedDownload(id)
+  const [keys, meta] = await Promise.all([
+    deriveKeys(secret),
+    kept
+      ? { ...kept, downloads_left: null, expires_at: kept.expires / 1000 }
+      : api.getMeta(id),
+  ])
   const file = await decryptMetadata(keys.metaKey, fromBase64Url(meta.meta))
   return {
     id,
@@ -199,12 +217,15 @@ export async function openShare(
 }
 
 /**
- * Takes one download and streams the file into the sink. onGranted reports
- * the downloads left once the count is spent, which happens before any byte
- * arrives. The transfer resumes after network errors until its token is
- * refused; a failure beyond that cannot be retried for free. Once the sink
- * has the whole file, the download is confirmed, which spends the token; a
- * confirmation that fails leaves the token to expire (D014).
+ * Streams the file into the sink. Takes one download from the link, or none
+ * when this browser has one it did not finish; onGranted reports the
+ * downloads left once one is taken, which happens before any byte arrives.
+ * The transfer resumes after network errors until its token is refused.
+ * Once the sink has the whole file, the download is confirmed, which spends
+ * the token; a confirmation that fails leaves the token to expire (D014).
+ * Until then the download is kept in this browser, so after a failure or in
+ * a new tab it can start over (D045). A damaged file is not kept: it would
+ * fail again.
  */
 export async function downloadShare(
   info: ShareInfo,
@@ -212,28 +233,72 @@ export async function downloadShare(
   onProgress: (progress: Progress) => void,
   onGranted: (downloadsLeft: number) => void = () => {},
 ): Promise<void> {
-  let body: ReadableStream<Uint8Array>
-  let token: string
+  const release = await claimDownload(info.id)
+  try {
+    await transfer(info, sink, onProgress, onGranted, release !== null)
+  } catch (error) {
+    // decryptStream throws a plain Error; the network fails with an ApiError
+    // or a TypeError and the sink with a DOMException.
+    const damaged = error instanceof Error && error.constructor === Error
+    if (release && (damaged || refused(error))) forgetDownload(info.id)
+    throw error
+  } finally {
+    release?.()
+  }
+}
+
+/** Whether the server no longer takes the token, or has no such file. */
+function refused(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+async function transfer(
+  info: ShareInfo,
+  sink: Sink,
+  onProgress: (progress: Progress) => void,
+  onGranted: (downloadsLeft: number) => void,
+  keep: boolean,
+): Promise<void> {
   let phase: Progress['phase'] = 'decrypting'
   let arrived = 0
   const report = () => onProgress({ phase, fraction: arrived })
-  try {
-    const meta = await api.getMeta(info.id) // a fresh challenge
-    const signature = await signChallenge(
-      info.keys.authKey,
-      fromBase64Url(meta.challenge),
-    )
-    const granted = await api.requestDownload(
-      info.id,
-      meta.challenge,
-      toBase64Url(signature),
-    )
-    onGranted(granted.downloads_left)
-    token = granted.token
-    body = await api.downloadContent(info.id, token, (waiting) => {
+  const open = (token: string) =>
+    api.downloadContent(info.id, token, (waiting) => {
       phase = waiting ? 'waiting' : 'decrypting'
       if (waiting) report()
     })
+  let body: ReadableStream<Uint8Array> | null = null
+  let token: string
+  try {
+    token = (keep && keptDownload(info.id)?.token) || ''
+    if (token)
+      body = await open(token).catch((error: unknown) => {
+        // The link may still allow a new download.
+        if (refused(error)) return null
+        throw error
+      })
+    if (!body) {
+      const meta = await api.getMeta(info.id) // a fresh challenge
+      const signature = await signChallenge(
+        info.keys.authKey,
+        fromBase64Url(meta.challenge),
+      )
+      const asked = Date.now()
+      const granted = await api.requestDownload(
+        info.id,
+        meta.challenge,
+        toBase64Url(signature),
+      )
+      onGranted(granted.downloads_left)
+      token = granted.token
+      if (keep)
+        keepDownload(
+          info.id,
+          { token, meta: meta.meta, size: meta.size },
+          asked,
+        )
+      body = await open(token)
+    }
   } catch (error) {
     await sink.discard().catch(() => {})
     throw error
@@ -245,7 +310,13 @@ export async function downloadShare(
     }),
   )
   await sink.consume(decryptStream(counted, info.keys.fileKey))
+  if (keep) forgetDownload(info.id)
   await api.confirmDownload(info.id, token).catch(() => {})
+}
+
+/** Whether a download of the file can start over without taking another. */
+export function canStartOver(id: string): boolean {
+  return keptDownload(id) !== null
 }
 
 /** Passes stream on and calls onFailure when it fails to read. */
