@@ -148,10 +148,10 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:      now,
 	}
 	admission, err := h.store.CreateFile(ctx, f, h.quota, func() (int64, error) {
-		// The health check's floor stays free: on a full disk the database
-		// takes no writes, so downloads would fail too (D046).
+		// On a full disk the database takes no writes, so downloads would
+		// fail too (D046).
 		room, err := h.blobs.Room(ctx)
-		return room - health.MinFreeBytes, err
+		return room - health.UploadReserveBytes, err
 	})
 	if err != nil {
 		h.storage.give(bucket, charge)
@@ -180,7 +180,7 @@ func (h *files) logRefusal(charge int64, a store.Admission) {
 		h.log.Warn("upload refused: the quota is full", "needed", charge, "used", a.Used, "limit", h.quota)
 		return
 	}
-	h.log.Warn("upload refused: the disk is full", "needed", charge, "room", max(a.Room, 0), "kept_free", health.MinFreeBytes)
+	h.log.Warn("upload refused: the disk is full", "needed", charge, "room", max(a.Room, 0), "kept_free", health.UploadReserveBytes)
 }
 
 // upload streams the ciphertext to blob storage. The body must be exactly the

@@ -14,10 +14,17 @@ import (
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
-// MinFreeBytes is the free space below which the data directory's
-// filesystem counts as full: the database and, on disk, uploads write there.
-// A create leaves as much free, so uploads alone never fill it (D046).
-const MinFreeBytes = 128 << 20
+const (
+	// MinFreeBytes is the free space below which the data directory's
+	// filesystem counts as full: the database and, on disk, uploads write
+	// there.
+	MinFreeBytes = 128 << 20
+	// UploadReserveBytes is what uploads leave free. The database goes on
+	// growing once they stop, by its write-ahead log and the audit log, and
+	// must not take the disk below MinFreeBytes: a load balancer acts on the
+	// failing check, and senders alone could end the downloads (D046).
+	UploadReserveBytes = MinFreeBytes + 16<<20
+)
 
 const (
 	// maxAge is how long a result is reused. The probe is public and not

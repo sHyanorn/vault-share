@@ -143,7 +143,7 @@ When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` acc
 
 `GET /healthz` answers 200 when the database answers a query, the storage takes a write (on S3: the bucket answers) and the data volume has at least 128 MiB free; otherwise 503, with the reason in the log. Results are reused for 5 seconds.
 
-- 128 MiB is a fixed floor under which the database soon fails. No upload takes the disk below it: see [when it fills up](#when-it-fills-up). The database itself goes on growing, by up to about 4 MiB for its write-ahead log and with the audit log, so once uploads have filled the disk to the floor, `/healthz` can answer 503 while downloads still work. Add space, or wait until files expire.
+- 128 MiB is a fixed floor under which the database soon fails. Uploads leave 144 MiB free: see [when it fills up](#when-it-fills-up).
 - The check reads one row. It does not find damaged pages elsewhere in the database, and vaultd runs no integrity check at startup. `sqlite3 vault.db "PRAGMA integrity_check"` on a backup does.
 - Compose defines no health check for the vaultd container; probe `/healthz` from outside.
 
@@ -155,9 +155,9 @@ A sender whose file does not fit is told so before the upload starts ("The servi
 |---|---|---|
 | `the quota is larger than the disk can hold` | At the start: the disk will be full before the quota (`VAULT_MAX_TOTAL_BYTES`) is | Lower the quota or add space |
 | `upload refused: the quota is full` | `used` and `limit` are the quota's, `needed` is the file's share of it | Raise the quota, or wait until files expire |
-| `upload refused: the disk is full` | `needed` is more than `room`: the free space, less what the uploads under way will still write and the 128 MiB kept free (`kept_free`) | Add space, or wait until files expire |
+| `upload refused: the disk is full` | `needed` is more than `room`: the free space, less what the uploads under way will still write and the 144 MiB kept free (`kept_free`) | Add space, or wait until files expire |
 
-vaultd keeps 128 MiB of the disk free, since the database needs room for downloads too, and counts files whose upload is still running as if they had arrived. An upload that never ends holds its place for at most an hour after its create, or until its transfer is cut off. What an upload had written when vaultd stopped is deleted at the next start, so never run two vaultd over one data directory.
+Uploads leave 144 MiB of the disk free, since the database needs room for downloads too: 128 MiB for the [health check](#health-check) and 16 MiB in which the database goes on growing, by its write-ahead log and about 90,000 entries of the audit log. vaultd counts files whose upload is still running as if they had arrived. An upload that never ends holds its place for at most an hour after its create, or until its transfer is cut off. What an upload had written when vaultd stopped is deleted at the next start, so never run two vaultd over one data directory.
 
 With S3 storage only the quota applies. S3 has no request that tells its free space, so vaultd neither checks it nor warns at the start.
 
