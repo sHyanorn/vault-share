@@ -24,7 +24,8 @@ import {
   type Share,
   type Upload,
 } from '../share/share.ts'
-import { MAX_FILES, packFiles } from '../share/zip.ts'
+import { chosen, dropped } from '../share/folder.ts'
+import { MAX_FILES, packFiles, type Chosen } from '../share/zip.ts'
 import { Button, Hero, Progress, Segmented, Stepper } from '../ui/controls.tsx'
 import { copyText, useCopy } from '../ui/copy.ts'
 import { describeError } from '../ui/errors.ts'
@@ -56,6 +57,8 @@ export default function UploadPage() {
   const [accountUploads, setAccountUploads] = useState(false)
   /** Why the files last chosen cannot be shared. */
   const [refusal, setRefusal] = useState<string | null>(null)
+  /** Whether the files of a dropped folder are being listed. */
+  const [reading, setReading] = useState(false)
   const [expiresIn, setExpiresIn] = useState<ExpiresIn>(86400)
   const [maxDownloads, setMaxDownloads] = useState(1)
   const [password, setPassword] = useState<string | null>(null)
@@ -82,21 +85,40 @@ export default function UploadPage() {
     return () => clearTimeout(late)
   }, [])
 
-  /** Several files go up as one zip, shown here by its name and size. */
-  function choose(files: File[]) {
+  /**
+   * A folder or several files go up as one zip, shown here by its name and
+   * size.
+   */
+  function choose(files: Chosen[]) {
+    if (files.length === 0) {
+      setRefusal('There are no files in the folder.')
+      return
+    }
     if (files.length > MAX_FILES) {
       setRefusal(`Choose at most ${MAX_FILES.toLocaleString('en-US')} files.`)
       return
     }
-    const chosen = packFiles(files)
-    if (limit !== null && encryptedSize(chosen.size) > limit) {
+    const packed = packFiles(files)
+    if (limit !== null && encryptedSize(packed.size) > limit) {
       setRefusal(
-        `Too large: ${formatBytes(chosen.size)}. This server takes up to ${formatBytes(limit)}.`,
+        `Too large: ${formatBytes(packed.size)}. This server takes up to ${formatBytes(limit)}.`,
       )
       return
     }
     setRefusal(null)
-    setUpload(chosen)
+    setUpload(packed)
+  }
+
+  async function chooseDropped(entries: FileSystemEntry[]) {
+    setRefusal(null)
+    setReading(true)
+    try {
+      choose(await dropped(entries))
+    } catch {
+      setRefusal('Folders cannot be shared. Choose the files in the folder.')
+    } finally {
+      setReading(false)
+    }
   }
 
   /**
@@ -224,15 +246,21 @@ export default function UploadPage() {
           {upload ? (
             <FileRow file={upload} onChange={() => setUpload(null)} />
           ) : (
-            <DropZone
-              limit={limit}
-              onFiles={choose}
-              onFolder={() =>
-                setRefusal(
-                  'Folders cannot be shared. Choose the files in the folder.',
-                )
-              }
-            />
+            <>
+              <DropZone
+                limit={limit}
+                onFiles={choose}
+                onEntries={chooseDropped}
+              />
+              {'webkitdirectory' in HTMLInputElement.prototype && (
+                <FolderButton onFiles={choose} />
+              )}
+            </>
+          )}
+          {reading && (
+            <p className="fine" role="status">
+              Reading the folder…
+            </p>
           )}
           {refusal && (
             <p className="fine" role="alert">
@@ -290,29 +318,31 @@ export default function UploadPage() {
 
 interface DropZoneProps {
   limit: number | null
-  onFiles: (files: File[]) => void
-  onFolder: () => void
+  onFiles: (files: Chosen[]) => void
+  onEntries: (entries: FileSystemEntry[]) => void
 }
 
-function DropZone({ limit, onFiles, onFolder }: DropZoneProps) {
+function DropZone({ limit, onFiles, onEntries }: DropZoneProps) {
   const [active, setActive] = useState(false)
 
   function drop(event: DragEvent) {
     event.preventDefault()
     setActive(false)
-    // A folder is listed among the files, but reading it fails.
-    const items = Array.from(event.dataTransfer.items)
-    if (items.some((item) => item.webkitGetAsEntry()?.isDirectory)) {
-      onFolder()
+    // The items are empty once this handler has returned.
+    const entries = Array.from(event.dataTransfer.items)
+      .map((item) => item.webkitGetAsEntry())
+      .filter((entry) => entry !== null)
+    if (entries.some((entry) => entry.isDirectory)) {
+      onEntries(entries)
       return
     }
-    const dropped = Array.from(event.dataTransfer.files)
-    if (dropped.length > 0) onFiles(dropped)
+    const { files } = event.dataTransfer
+    if (files.length > 0) onFiles(chosen(files))
   }
 
   function pick(event: ChangeEvent<HTMLInputElement>) {
-    const picked = Array.from(event.target.files ?? [])
-    if (picked.length > 0) onFiles(picked)
+    const { files } = event.target
+    if (files && files.length > 0) onFiles(chosen(files))
   }
 
   return (
@@ -333,6 +363,31 @@ function DropZone({ limit, onFiles, onFolder }: DropZoneProps) {
         {limit !== null && `, up to ${formatBytes(limit)}`}
       </span>
     </label>
+  )
+}
+
+function FolderButton({ onFiles }: { onFiles: (files: Chosen[]) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    // Not an attribute that React's types know.
+    input.current!.webkitdirectory = true
+  }, [])
+  return (
+    <>
+      <button
+        type="button"
+        className="link-btn"
+        onClick={() => input.current?.click()}
+      >
+        Choose a folder
+      </button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        onChange={(event) => onFiles(chosen(event.target.files ?? []))}
+      />
+    </>
   )
 }
 

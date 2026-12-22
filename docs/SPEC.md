@@ -31,7 +31,7 @@ A zero-knowledge, end-to-end encrypted file sharing service: files are encrypted
 
 - User accounts (M7): Argon2id password hashing, HttpOnly session cookies, CSRF protection, TOTP two-factor authentication
 - Logged-in users can view and manage their own uploads (M7, "My files")
-- Share multiple files at once (M8, D041): two or more files go up as one zip, packed in the browser without compression and named after the first file, as in "report.pdf and 2 more.zip"; a repeated name gets " (2)", " (3)" before its extension, and one share takes at most 65,535 files
+- Share multiple files at once (M8, D041): two or more files go up as one zip, packed in the browser without compression and named after the first file, as in "report.pdf and 2 more.zip"; a repeated name gets " (2)", " (3)" before its extension. A folder goes up the same way, named after the folder and with the paths inside it kept, and one share takes at most 65,535 files
 
 ### Out of scope
 
@@ -54,7 +54,7 @@ Based on the public Firefox Send design. When implementing it, work through each
 5. Upload the ciphertext, the encrypted metadata and the `authKey`
 6. The link is `/f/{id}#{base64url(secret)}`
 
-Two or more files are first packed into one zip, which these steps then treat as a single file of type `application/zip` (D041).
+A folder, or two or more files, are first packed into one zip, which these steps then treat as a single file of type `application/zip` (D041).
 
 ### Password protection (optional)
 

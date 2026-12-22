@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
+  mkdir,
   mkdtemp,
   open,
   readdir,
@@ -12,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { Transform } from 'node:stream'
 import {
   errors,
@@ -279,20 +280,107 @@ test('a file over the limit is refused when it is chosen', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Create link' })).toBeEnabled()
 })
 
-test('a dropped folder is refused with its reason', async ({ page }) => {
+/** Drops real files and folders on the drop area, as a file manager does. */
+async function dropOn(page: Page, paths: string[]) {
+  const box = (await page.locator('.drop').boundingBox())!
+  const cdp = await page.context().newCDPSession(page)
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+    await cdp.send('Input.dispatchDragEvent', {
+      type,
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      data: { items: [], files: paths, dragOperationsMask: 1 },
+    })
+}
+
+/** Every file below dir by its path in dir. */
+async function filesBelow(dir: string) {
+  const files: Record<string, Buffer> = {}
+  for (const entry of await readdir(dir, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    const path = join(entry.parentPath, entry.name)
+    if (entry.isFile()) files[relative(dir, path)] = await readFile(path)
+  }
+  return files
+}
+
+test('a folder goes up as one zip that keeps its paths', async ({
+  page,
+  context,
+}) => {
   const dir = await mkdtemp(join(tmpdir(), 'vault-share-folder-'))
   try {
-    await writeFile(join(dir, 'photo.jpg'), 'x')
+    // More files than a browser lists at once, folders in folders, a file
+    // without bytes and a folder without files.
+    const trip = join(dir, 'in', 'trip')
+    await mkdir(join(trip, 'day 2', 'old town'), { recursive: true })
+    await mkdir(join(trip, 'empty'))
+    for (let i = 0; i < 120; i++)
+      await writeFile(join(trip, `IMG_${i}.jpg`), randomBytes(1000 + i))
+    await writeFile(
+      join(trip, 'day 2', 'old town', 'mapa.pdf'),
+      randomBytes(200_000),
+    )
+    await writeFile(join(trip, 'day 2', 'none.txt'), '')
+    await writeFile(join(dir, 'in', 'notes.txt'), randomBytes(500))
+
+    /** What the recipient of the chosen files unpacks. */
+    const unpacked = async (step: string) => {
+      await submit(page, page.getByText('Your link is ready'))
+      const link = await page.locator('.share-link code').first().innerText()
+      const recipient = await context.newPage()
+      await recipient.goto(link)
+      const zip = join(dir, `${step}.zip`)
+      await writeFile(zip, await download(recipient))
+      await recipient.close()
+      execFileSync('unzip', ['-q', zip, '-d', join(dir, step)])
+      return filesBelow(join(dir, step))
+    }
+
     await page.goto('/')
-    const box = (await page.locator('.drop').boundingBox())!
-    const cdp = await page.context().newCDPSession(page)
-    for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
-      await cdp.send('Input.dispatchDragEvent', {
-        type,
-        x: box.x + box.width / 2,
-        y: box.y + box.height / 2,
-        data: { items: [], files: [dir], dragOperationsMask: 1 },
+    await dropOn(page, [trip, join(dir, 'in', 'notes.txt')])
+    await expect(page.getByText('trip and 1 more.zip')).toBeVisible()
+    const sent = await filesBelow(join(dir, 'in'))
+    expect(Object.keys(sent)).toHaveLength(123)
+    expect(await unpacked('dropped')).toEqual(sent)
+
+    await page.goto('/')
+    await expect(
+      page.getByRole('button', { name: 'Choose a folder' }),
+    ).toBeVisible()
+    await page.locator('input[type=file][hidden]').setInputFiles(trip)
+    await expect(page.getByText('trip.zip')).toBeVisible()
+    delete sent['notes.txt']
+    expect(await unpacked('chosen')).toEqual(sent)
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})
+
+test('a folder that holds nothing to share says why', async ({ page }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-folder-'))
+  try {
+    await page.goto('/')
+    await dropOn(page, [dir])
+    await expect(
+      page.getByText('There are no files in the folder.'),
+    ).toBeVisible()
+    // A browser that lists the folder and lets nobody read it.
+    await page.evaluate(() => {
+      type Refuse = (error: DOMException) => void
+      const readEntries = (_: unknown, refuse: Refuse) =>
+        refuse(new DOMException('denied', 'NotReadableError'))
+      const { DataTransferItem: item } = globalThis as unknown as {
+        DataTransferItem: { prototype: { webkitGetAsEntry: unknown } }
+      }
+      item.prototype.webkitGetAsEntry = () => ({
+        isDirectory: true,
+        createReader: () => ({ readEntries }),
       })
+    })
+    await dropOn(page, [dir])
     await expect(
       page.getByText(
         'Folders cannot be shared. Choose the files in the folder.',
