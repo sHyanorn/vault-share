@@ -136,8 +136,8 @@ docker compose exec vaultd /vaultd remove NAME    # end an account, or an open i
 With the server stopped, put `docker compose run --rm vaultd` in place of `docker compose exec vaultd /vaultd`. Outside Docker, run `vaultd invite` as the user and with the settings of the server. After an upgrade the new server must have started once.
 
 - **Invite.** The link works for 72 hours, or for what `-expires` says (`-expires 24h`, at most `720h`). Opening it uses nothing up; the account does. Whoever has the link first can take it, so send it as you would a password. When a colleague finds it used up, look for the stranger in `accounts` and remove them. The link alone goes to standard output, for scripts.
-- **Accounts.** The last sign-in comes from the audit log, which goes back 30 days.
-- **Remove.** It asks nothing. The account's sessions end at once and its links stop working; cleanup deletes the files within a minute. A download already granted finishes. An upload that is running goes on to its end, at most 3 hours, and is then refused. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
+- **Accounts.** The last sign-in, or the sign-up if there was none since, comes from the audit log, which goes back 30 days.
+- **Remove.** It asks nothing. The account's sessions end at once, none of its links opens any more, and cleanup deletes its files within a minute. Three things take longer. A file with a download that was granted and never confirmed stays on the disk for up to 3 hours and 5 minutes after the grant, and until then whoever holds that download's token fetches the ciphertext as often as they like. An upload that is running goes on to its end, at most 3 hours, and is then refused and deleted. A file whose content never arrived holds its part of the quota for up to an hour after its create. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
 - **Limits.** An address can sign up five times an hour, refused attempts included. Each invitation has these five for itself, so colleagues behind one address do not wait for each other.
 
 ## IPv6
@@ -206,6 +206,10 @@ A deployment built before 10 November 2026 (commit `96159bb` or earlier) meets t
 - **`/healthz` can answer 503.** It now checks the database, the storage and the free space on the data volume, 128 MiB at least, where it used to answer 200 always. A monitor or load balancer that probes it will report an instance that is short of disk or has lost its storage.
 - **A missing `account.key` stops the start.** vaultd used to create a new one whenever it was missing. It now refuses to start when the key is missing and the database holds accounts, because a new key breaks their authenticator codes and signs every browser out. Restore the key, or see the [operations manual](#startup-refusals) to replace it on purpose.
 - **Leftover content goes later.** Stored content without a record is deleted from an hour after the start, at most 100 objects an hour, instead of at startup.
+
+## Going back to an older version
+
+Versions up to 1.1.0 start on the database of this one, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
 ## Releases
 
