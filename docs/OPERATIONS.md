@@ -198,9 +198,13 @@ For a real bucket, set the `VAULT_S3_*` settings in `.env`. The bucket must:
 
 vaultd checks the last two at startup and refuses to start otherwise. Its credentials need `s3:ListBucket`, `s3:GetBucketVersioning`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the bucket. Files on S3 are capped at 5 GiB, the most S3 takes in one request. Switching storage moves no files, so switch once the existing shares have expired, at most seven days after the last upload.
 
+## Upgrading from v1.0.1
+
+[CHANGELOG.md](../CHANGELOG.md) has the steps in order, and what changes without a setting, in its section 1.1.0.
+
 ## Upgrading from commit 96159bb or earlier
 
-A deployment built before 10 November 2026 (commit `96159bb` or earlier) meets these changes:
+Every release is newer than this commit. A deployment built from main before 10 November 2026 (commit `96159bb` or earlier) meets these changes too:
 
 - **A missing database stops the start.** vaultd used to create `vault.db` whenever it was missing, and cleanup then deleted the stored files it had no record of. It now refuses to start when the database is missing and the storage is not empty. Restore `vault.db`, or empty the `blobs` directory or the bucket to start over. An upgrade in place keeps its database and is not affected.
 - **`/healthz` can answer 503.** It now checks the database, the storage and the free space on the data volume, 128 MiB at least, where it used to answer 200 always. A monitor or load balancer that probes it will report an instance that is short of disk or has lost its storage.
@@ -209,7 +213,7 @@ A deployment built before 10 November 2026 (commit `96159bb` or earlier) meets t
 
 ## Going back to an older version
 
-Versions up to 1.1.0 start on the database of this one, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
+v1.0.1 and v1.0.0 start on the database of this version, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
 ## Releases
 

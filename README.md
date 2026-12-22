@@ -53,7 +53,7 @@ docker compose up --build
 
 Open <https://localhost>. Caddy signs the certificate with its own local CA, so the browser warns once; accept it for local use. [.env.example](.env.example) lists every setting.
 
-From v1.2.0, each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
+From v1.1.0, each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
 
 ```bash
 mkdir vault-share && cd vault-share
@@ -85,7 +85,7 @@ The last command prints a link that makes one account, once, within 72 hours. Op
 
 - **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
 - **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
-- **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts.
+- **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts. Read the [changelog](CHANGELOG.md) first: it lists the steps from the last release and what changes by itself.
 
 The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a full disk and older deployments.
 

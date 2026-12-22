@@ -466,7 +466,7 @@ func TestTakeoverChecksTheTokenAgain(t *testing.T) {
 	}
 }
 
-// A client that never confirms, as those of 1.1.0 and before, leaves the
+// A client that never confirms, as those of 1.0.1 and before, leaves the
 // file until its token expires, and cleanup then removes it (D014).
 func TestUnconfirmedDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
 	e := newEnv(t)

@@ -7,7 +7,8 @@ The browser runs the JavaScript the server sends, so a server in someone else's 
 The client builds to the same bytes in the Dockerfile's Node image, on Linux x64 and arm64 and on macOS arm64, all with Node 22.23.5; CI compares the four builds on every push. To rebuild a release with Node 22.23.5 and list its files, in any directory:
 
 ```bash
-git clone --branch v1.1.0 https://github.com/sHyanorn/vault-share
+tag=v1.0.1    # the release to check
+git clone --branch "$tag" https://github.com/sHyanorn/vault-share
 cd vault-share/web
 npm ci --ignore-scripts
 npm run build
@@ -19,9 +20,10 @@ cd dist && find . -type f | LC_ALL=C sort | xargs shasum -a 256
 Each release carries `client-manifest.json`, which lists every file of the client with its size and SHA-256 and gives the Content-Security-Policy vaultd sends, and `client-manifest.sigstore.json`, the Sigstore bundle in which this repository's release workflow attests the manifest (D038). With the GitHub CLI, signed in with `gh auth login`, from the root of the clone:
 
 ```bash
-gh release download v1.1.0 --repo sHyanorn/vault-share --pattern 'client-manifest*'
+tag=v1.0.1    # the release to check
+gh release download "$tag" --repo sHyanorn/vault-share --pattern 'client-manifest*'
 gh attestation verify client-manifest.json --repo sHyanorn/vault-share \
-  --signer-workflow sHyanorn/vault-share/.github/workflows/release.yml --source-ref refs/tags/v1.1.0
+  --signer-workflow sHyanorn/vault-share/.github/workflows/release.yml --source-ref "refs/tags/$tag"
 ```
 
 To verify offline against the bundle, write Sigstore's trusted root with `gh attestation trusted-root > trusted_root.jsonl` and add `--bundle client-manifest.sigstore.json --custom-trusted-root trusted_root.jsonl` to the second command.
@@ -46,12 +48,13 @@ One of those files, `sw.js`, is the service worker that writes downloads to disk
 
 ## Check an image
 
-From v1.2.0, a release also publishes `ghcr.io/shyanorn/vault-share` (vaultd with the client) and `ghcr.io/shyanorn/vault-share-caddy`, for amd64 and arm64. The release page and the release's `compose.image.yaml` name each image by digest, and the release workflow attests each digest with the identity that attests the manifest (D042). With the digest the release gives:
+From v1.1.0, a release also publishes `ghcr.io/shyanorn/vault-share` (vaultd with the client) and `ghcr.io/shyanorn/vault-share-caddy`, for amd64 and arm64. The release page and the release's `compose.image.yaml` name each image by digest, and the release workflow attests each digest with the identity that attests the manifest (D042). With the tag and the digest of the release:
 
 ```bash
+tag=v1.1.0    # or a later release
 image=ghcr.io/shyanorn/vault-share@sha256:<digest>
 gh attestation verify "oci://$image" --repo sHyanorn/vault-share \
-  --signer-workflow sHyanorn/vault-share/.github/workflows/release.yml --source-ref refs/tags/v1.2.0
+  --signer-workflow sHyanorn/vault-share/.github/workflows/release.yml --source-ref "refs/tags/$tag"
 ```
 
 Adding `--bundle-from-oci` checks the copy of the attestation stored beside the image in the registry. Before it pushes an image, the release workflow checks that each platform's `/srv/web` holds exactly the files of the release's manifest. To check it again, copy the client out of the image and compare it, from `server/`:
