@@ -157,7 +157,7 @@ A sender whose file does not fit is told so before the upload starts ("The servi
 | `upload refused: the quota is full` | `used` and `limit` are the quota's, `needed` is the file's share of it | Raise the quota, or wait until files expire |
 | `upload refused: the disk is full` | `needed` is more than `room`: the free space, less what the uploads under way will still write and the 144 MiB kept free (`kept_free`) | Add space, or wait until files expire |
 
-Uploads leave 144 MiB of the disk free, since the database needs room for downloads too: 128 MiB for the [health check](#health-check) and 16 MiB in which the database goes on growing, by its write-ahead log and about 90,000 entries of the audit log. vaultd counts files whose upload is still running as if they had arrived. An upload that never ends holds its place for at most an hour after its create, or until its transfer is cut off. What an upload had written when vaultd stopped is deleted at the next start, so never run two vaultd over one data directory.
+Uploads leave 144 MiB of the disk free, since the database needs room for downloads too: 128 MiB for the [health check](#health-check) and 16 MiB in which the database goes on growing, by its write-ahead log and about 90,000 entries of the audit log. vaultd counts files whose upload is still running as if they had arrived. An upload that never ends holds its place for at most an hour after its create, or until its transfer is cut off. What an upload had written when vaultd stopped is deleted at the next start. A second vaultd over the same data directory refuses to start.
 
 With S3 storage only the quota applies. S3 has no request that tells its free space, so vaultd neither checks it nor warns at the start.
 

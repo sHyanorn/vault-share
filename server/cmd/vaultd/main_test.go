@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,8 +34,8 @@ func TestMain(m *testing.M) {
 }
 
 // vaultdCommand is vaultd over dir on addr in a process of its own.
-func vaultdCommand(dir, addr string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0])
+func vaultdCommand(ctx context.Context, dir, addr string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0])
 	cmd.Env = append(os.Environ(), "RUN_VAULTD=1", "VAULT_DATA_DIR="+dir, "VAULT_LISTEN_ADDR="+addr, "VAULT_BASE_URL=http://"+addr)
 	return cmd
 }
@@ -49,7 +50,7 @@ func startVaultd(t *testing.T, dir string) (*exec.Cmd, string) {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	cmd := vaultdCommand(dir, addr)
+	cmd := vaultdCommand(context.Background(), dir, addr)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,47 +138,74 @@ func TestAStartDropsTheUploadsTheLastOneLeft(t *testing.T) {
 	}
 }
 
-// A partial upload may belong to a vaultd that runs over the same directory,
-// so a start that is refused must not have touched it.
-func TestARefusedStartKeepsPartialUploads(t *testing.T) {
-	setUp := func(t *testing.T) (dir, partial string) {
-		dir = t.TempDir()
-		tmp := filepath.Join(dir, "blobs", "tmp")
-		if err := os.MkdirAll(tmp, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		partial = filepath.Join(tmp, "upload-x")
-		if err := os.WriteFile(partial, []byte("abc"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return dir, partial
+// writePartial puts a partial upload into dir.
+func writePartial(t *testing.T, dir string) string {
+	t.Helper()
+	tmp := filepath.Join(dir, "blobs", "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	refused := func(t *testing.T, dir, addr, partial, want string) {
-		t.Helper()
-		out, err := vaultdCommand(dir, addr).CombinedOutput()
-		if err == nil || !strings.Contains(string(out), want) {
-			t.Errorf("start: %v, want a refusal with %q: %s", err, want, out)
-		}
-		if _, err := os.Stat(partial); err != nil {
-			t.Errorf("the refused start took the partial upload with it: %v", err)
-		}
+	path := filepath.Join(tmp, "upload-x")
+	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("port taken", func(t *testing.T) {
-		dir, partial := setUp(t)
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
+	return path
+}
+
+// refusedStart starts vaultd over dir, which must fail with want and leave
+// the partial upload alone.
+func refusedStart(t *testing.T, dir, partial, want string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := vaultdCommand(ctx, dir, "127.0.0.1:0").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), want) {
+		t.Errorf("start: %v, want a refusal with %q: %s", err, want, out)
+	}
+	if _, err := os.Stat(partial); err != nil {
+		t.Errorf("the refused start took the partial upload with it: %v", err)
+	}
+}
+
+// Two servers over one directory delete each other's running uploads, and
+// the clean-up of one takes records the other is writing to.
+func TestOneVaultdPerDataDir(t *testing.T) {
+	dir := t.TempDir()
+	running, _ := startVaultd(t, dir)
+	refusedStart(t, dir, writePartial(t, dir), "another vaultd runs over the data directory "+dir+"\n")
+
+	// However one ends, the next starts at once.
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if err := running.Process.Signal(sig); err != nil {
 			t.Fatal(err)
 		}
-		defer l.Close()
-		refused(t, dir, l.Addr().String(), partial, "address already in use")
-	})
-	t.Run("database missing", func(t *testing.T) {
-		dir, partial := setUp(t)
-		if err := os.WriteFile(filepath.Join(dir, "blobs", storedID), []byte("abc"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		refused(t, dir, "127.0.0.1:0", partial, "Restore the database")
-	})
+		_ = running.Wait()
+		running, _ = startVaultd(t, dir)
+	}
+}
+
+// Content without its database may be a restore half done.
+func TestAStartWithoutItsDatabaseKeepsPartialUploads(t *testing.T) {
+	dir := t.TempDir()
+	partial := writePartial(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "blobs", storedID), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refusedStart(t, dir, partial, "Restore the database")
+}
+
+// An upgrade must not stop an instance whose filesystem has no locks.
+func TestADataDirThatCannotBeLockedOnlyWarns(t *testing.T) {
+	var log bytes.Buffer
+	dir := filepath.Join(t.TempDir(), "missing")
+	lock, err := lockDataDir(dir, slog.New(slog.NewTextHandler(&log, nil)))
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	lock.Close()
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), dir) {
+		t.Errorf("want a warning that names the directory: %s", log.String())
+	}
 }
 
 const storedID = "AAAAAAAAAAAAAAAAAAAAAA"

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -51,13 +50,11 @@ func run() error {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("data dir: %w", err)
 	}
-	// First, so that a second vaultd started by mistake over the same directory
-	// and address fails here. Connections wait until the server takes them.
-	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.ListenAddr)
+	lock, err := lockDataDir(cfg.DataDir, logger)
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	defer lock.Close()
 	blobs, err := openBlobs(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("blob store: %w", err)
@@ -68,12 +65,21 @@ func run() error {
 		return err
 	}
 	defer st.Close()
+	// No upload runs yet, so every partial one was left by a vaultd that
+	// stopped. It would count as room for new uploads (blob.Disk.Room). Files
+	// dated after now, by a clock set back since, go too.
+	if err := blobs.Sweep(ctx, time.Now().AddDate(100, 0, 0)); err != nil {
+		return fmt.Errorf("drop partial uploads: %w", err)
+	}
 	storage := []any{"kind", cfg.Storage}
 	if cfg.Storage == "s3" {
 		// Where the files go, never the credentials.
 		storage = append(storage, "bucket", cfg.S3.Bucket, "endpoint", cfg.S3.Endpoint, "region", cfg.S3.Region)
 	}
 	logger.Info("storage", storage...)
+	if err := warnQuotaBeyondDisk(ctx, logger, blobs, st, cfg.MaxTotalBytes); err != nil {
+		return fmt.Errorf("free space: %w", err)
+	}
 	auditor, err := audit.New(cfg.DataDir, st, logger, time.Now)
 	if err != nil {
 		return fmt.Errorf("audit key: %w", err)
@@ -114,18 +120,8 @@ func run() error {
 		return err
 	}
 
-	// Nothing can refuse the start any more, and no upload runs yet: every
-	// partial one was left by a vaultd that stopped. It would count as room
-	// for new uploads (blob.Disk.Room). Files dated after now, by a clock set
-	// back since, go too.
-	if err := blobs.Sweep(ctx, time.Now().AddDate(100, 0, 0)); err != nil {
-		return fmt.Errorf("drop partial uploads: %w", err)
-	}
-	if err := warnQuotaBeyondDisk(ctx, logger, blobs, st, cfg.MaxTotalBytes); err != nil {
-		return fmt.Errorf("free space: %w", err)
-	}
-
 	srv := &http.Server{
+		Addr:    cfg.ListenAddr,
 		Handler: handler,
 		// Streaming handlers extend these per request through
 		// http.ResponseController; every other request must finish quickly.
@@ -140,7 +136,7 @@ func run() error {
 	errc := make(chan error, 1)
 	go func() {
 		logger.Info("listening", "addr", cfg.ListenAddr)
-		errc <- srv.Serve(listener)
+		errc <- srv.ListenAndServe()
 	}()
 
 	select {
@@ -156,6 +152,24 @@ func run() error {
 		logger.Warn("shutdown incomplete, closing active connections", "err", err)
 	}
 	return nil
+}
+
+// errLocked says that another process holds the lock on a directory.
+var errLocked = errors.New("locked by another process")
+
+// lockDataDir makes this process the only server over dir until the file is
+// closed or the process ends: the claims on files live in memory, and a start
+// drops the partial uploads it finds (D048). Only another server refuses the
+// start. A filesystem without locks is worth a warning, and the file is nil.
+func lockDataDir(dir string, logger *slog.Logger) (*os.File, error) {
+	lock, err := lockDir(dir)
+	if errors.Is(err, errLocked) {
+		return nil, fmt.Errorf("another vaultd runs over the data directory %s", dir)
+	}
+	if err != nil {
+		logger.Warn("the data directory cannot be locked, so nothing stops a second vaultd over it", "dir", dir, "err", err)
+	}
+	return lock, nil
 }
 
 // openDatabase opens the database at dbPath, creating it on a first start.
