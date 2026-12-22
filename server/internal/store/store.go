@@ -92,7 +92,13 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // a server. It neither creates a database nor migrates one, since an older
 // server may be using it (D049).
 func OpenExisting(ctx context.Context, path string) (*Store, error) {
-	info, err := os.Stat(path)
+	// SQLite's own error would name neither the file nor the reason.
+	f, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- path comes from configuration
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	_ = f.Close()
 	if err != nil {
 		return nil, err
 	}

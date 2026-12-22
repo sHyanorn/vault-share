@@ -91,6 +91,9 @@ func openExisting(ctx context.Context, dir string) (*store.Store, error) {
 		return nil, fmt.Errorf("there is no database in %s. The server creates it at its first start; "+
 			"if it has run before, VAULT_DATA_DIR names the wrong directory", dir)
 	}
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, fmt.Errorf("%w. Run the command as the user the server runs as", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("database in %s: %w", dir, err)
 	}

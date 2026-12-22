@@ -63,6 +63,23 @@ func TestCommandsMakeNoDatabase(t *testing.T) {
 	}
 }
 
+// SQLite says "unable to open database file (14)" to another user than the
+// server's, as in docker compose exec --user.
+func TestCommandsNameTheFileTheyMayNotOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may open every file")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, databaseFile)
+	if err := os.WriteFile(file, []byte("x"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	_, notes, err := operate(t, dir, "accounts")
+	if err == nil || !strings.Contains(notes, "open "+file+": permission denied") || !strings.Contains(notes, "the user the server runs as") {
+		t.Errorf("%v %q", err, notes)
+	}
+}
+
 func TestInviteSaysWhenNobodyNeedsIt(t *testing.T) {
 	dir := t.TempDir()
 	startVaultd(t, dir)
