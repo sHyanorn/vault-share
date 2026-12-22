@@ -350,6 +350,7 @@ test('a folder goes up as one zip that keeps its paths', async ({
     await page.goto('/')
     await dropOn(page, [trip, join(dir, 'in', 'notes.txt')])
     await expect(page.getByText('trip and 1 more.zip')).toBeVisible()
+    await expect(page.getByText('· 123 files')).toBeVisible()
     const sent = await filesBelow(join(dir, 'in'))
     expect(Object.keys(sent)).toHaveLength(123)
     expect(await unpacked('dropped')).toEqual(sent)
@@ -357,9 +358,12 @@ test('a folder goes up as one zip that keeps its paths', async ({
     await page.goto('/')
     await expect(
       page.getByRole('button', { name: 'Choose a folder' }),
-    ).toBeVisible()
+    ).toHaveAccessibleDescription(
+      'Skips symbolic links and unreadable folders.',
+    )
     await page.locator('input[type=file][hidden]').setInputFiles(trip)
     await expect(page.getByText('trip.zip')).toBeVisible()
+    await expect(page.getByText('· 122 files')).toBeVisible()
     delete sent['notes.txt']
     expect(await unpacked('chosen')).toEqual(sent)
   } finally {
@@ -391,7 +395,7 @@ test('a folder that holds nothing to share says why', async ({ page }) => {
     await dropOn(page, [dir])
     await expect(
       page.getByText(
-        'Folders cannot be shared. Choose the files in the folder.',
+        'Something in the folder could not be read, so nothing was taken.',
       ),
     ).toBeVisible()
     await expect(

@@ -241,4 +241,25 @@ describe('packFiles', () => {
       'trip/a.jpg': 'trip/a.jpg',
     })
   })
+
+  // A zip counts its years from 1980; 1979 would come out as 2107.
+  it('dates a file from before 1980 to the first day a zip can hold', async () => {
+    const dated = async (date: Date) => {
+      const file = new File(['x'], 'old.txt', { lastModified: +date })
+      const zip = await collect(
+        packFiles([{ file, path: 'folder/old.txt' }]).stream(),
+      )
+      const day = new DataView(zip.buffer, zip.byteOffset).getUint16(12, true)
+      return [1980 + (day >> 9), (day >> 5) & 15, day & 31]
+    }
+    expect(await dated(new Date(1970, 0, 1))).toEqual([1980, 1, 1])
+    expect(await dated(new Date(1979, 11, 31))).toEqual([1980, 1, 1])
+    expect(await dated(new Date(2026, 4, 17))).toEqual([2026, 5, 17])
+  })
+
+  it('counts the files it packs', () => {
+    const files = plain(new File(['a'], 'a'), new File(['b'], 'b'))
+    expect(packFiles(files).files).toBe(2)
+    expect(packFiles(files.slice(0, 1)).files).toBeUndefined()
+  })
 })

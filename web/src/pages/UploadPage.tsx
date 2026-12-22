@@ -14,7 +14,7 @@ import {
   passwordTooShort,
 } from '../crypto/index.ts'
 import { ApiError } from '../http.ts'
-import { formatBytes, formatExpiry } from '../share/format.ts'
+import { formatBytes, formatExpiry, formatFiles } from '../share/format.ts'
 import {
   deleteShare,
   uploadFile,
@@ -102,7 +102,9 @@ export default function UploadPage() {
     try {
       choose(await dropped(entries))
     } catch {
-      setRefusal('Folders cannot be shared. Choose the files in the folder.')
+      setRefusal(
+        'Something in the folder could not be read, so nothing was taken.',
+      )
     } finally {
       setReading(false)
     }
@@ -364,10 +366,14 @@ function FolderButton({ onFiles }: { onFiles: (files: Chosen[]) => void }) {
       <button
         type="button"
         className="link-btn"
+        aria-describedby="folder-hint"
         onClick={() => input.current?.click()}
       >
         Choose a folder
       </button>
+      <p id="folder-hint" className="fine">
+        Skips symbolic links and unreadable folders.
+      </p>
       <input
         ref={input}
         type="file"
@@ -384,7 +390,10 @@ function FileRow({ file, onChange }: { file: Upload; onChange?: () => void }) {
       <FileIcon />
       <div>
         <div className="name">{file.name}</div>
-        <div className="meta">{formatBytes(file.size)}</div>
+        <div className="meta">
+          {formatBytes(file.size)}
+          {file.files !== undefined && ` · ${formatFiles(file.files)}`}
+        </div>
       </div>
       {onChange && (
         <button type="button" className="change" onClick={onChange}>
