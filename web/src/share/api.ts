@@ -43,6 +43,8 @@ export interface ServerInfo {
   maxFileBytes: number
   /** Whether an upload needs an account. */
   accountUploads: boolean
+  /** Whether it takes no new accounts. */
+  signupClosed: boolean
 }
 
 /** Read from the answer about the session, which has it with and without one. */
@@ -51,12 +53,14 @@ export async function serverInfo(): Promise<ServerInfo> {
   const body = (await res.json()) as {
     max_file_bytes?: unknown
     uploads?: unknown
+    signup?: unknown
   }
   if (typeof body.max_file_bytes !== 'number')
     throw new ApiError(res.status, 'unknown')
   return {
     maxFileBytes: body.max_file_bytes,
     accountUploads: body.uploads === 'accounts',
+    signupClosed: body.signup === 'closed',
   }
 }
 

@@ -355,7 +355,8 @@ func writeSession(w http.ResponseWriter, status int, resp sessionResponse) {
 	writeJSON(w, status, resp)
 }
 
-// serverInfo is what the upload page needs before a file is chosen. The
+// serverInfo is what the upload page needs before a file is chosen and the
+// sign-in page before it offers an account. The
 // answer to GET /session carries it with and without a session, so the page
 // learns both in one request.
 type serverInfo struct {
@@ -364,6 +365,8 @@ type serverInfo struct {
 	// Uploads tells who may upload: "open" is everyone, "accounts" only
 	// signed-in users.
 	Uploads string `json:"uploads"`
+	// Signup tells whether new accounts are taken: "open" or "closed".
+	Signup string `json:"signup"`
 }
 
 // currentHandler describes the signed-in account and returns the device key.

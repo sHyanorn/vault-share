@@ -12,6 +12,7 @@ import { Button, Hero } from '../ui/controls.tsx'
 import { CodeField, PasswordField } from '../ui/form.tsx'
 import { ShieldIcon, UserIcon } from '../ui/icons.tsx'
 import { useRouter } from '../ui/router.ts'
+import { useServerInfo } from '../ui/server.ts'
 
 interface SignInPageProps {
   /** The page to show afterwards; without it the page shown stays. */
@@ -24,6 +25,7 @@ interface SignInPageProps {
 export default function SignInPage({ then, reason }: SignInPageProps) {
   const { setAccount, setNotice } = useSession()
   const { navigate } = useRouter()
+  const { info } = useServerInfo()
   const [pending, setPending] = useState<PendingSignIn | null>(null)
   const [recovery, setRecovery] = useState(false)
   const { busy, error, setError, run } = useAction('account')
@@ -130,13 +132,15 @@ export default function SignInPage({ then, reason }: SignInPageProps) {
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
-      <button
-        type="button"
-        className="link-btn"
-        onClick={() => navigate('/signup')}
-      >
-        Create an account
-      </button>
+      {!info?.signupClosed && (
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() => navigate('/signup')}
+        >
+          Create an account
+        </button>
+      )}
     </section>
   )
 }

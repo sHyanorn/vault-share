@@ -126,7 +126,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		issuer:       opts.Host,
 		signup:       !opts.SignupClosed,
 		maxAccounts:  opts.MaxAccounts,
-		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes, Uploads: "open"},
+		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes, Uploads: "open", Signup: "open"},
 		now:          now,
 		log:          opts.Logger,
 	}
@@ -135,6 +135,10 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 	if opts.AccountUploads {
 		a.server.Uploads = "accounts"
 		create = a.withSession(h.create)
+	}
+
+	if opts.SignupClosed {
+		a.server.Signup = "closed"
 	}
 
 	r := chi.NewRouter()

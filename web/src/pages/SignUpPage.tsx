@@ -10,10 +10,12 @@ import { Button, Hero } from '../ui/controls.tsx'
 import { FormError, PasswordField } from '../ui/form.tsx'
 import { UserIcon } from '../ui/icons.tsx'
 import { useRouter } from '../ui/router.ts'
+import { useServerInfo } from '../ui/server.ts'
 
 export default function SignUpPage() {
   const { setAccount } = useSession()
   const { navigate } = useRouter()
+  const { info, asked } = useServerInfo()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const { busy, error, run } = useAction('account')
@@ -33,6 +35,28 @@ export default function SignUpPage() {
     })
   }
 
+  const toSignIn = (
+    <button
+      type="button"
+      className="link-btn"
+      onClick={() => navigate('/signin')}
+    >
+      I have an account
+    </button>
+  )
+  if (!asked) return <div className="card placeholder-card" aria-busy="true" />
+  if (info?.signupClosed)
+    return (
+      <section className="card stack enter">
+        <Hero
+          icon={<UserIcon />}
+          title="Create an account"
+          text="This server is not taking new accounts."
+          tone="muted"
+        />
+        {toSignIn}
+      </section>
+    )
   return (
     <section className="card stack enter">
       <Hero icon={<UserIcon />} title="Create an account" />
@@ -77,13 +101,7 @@ export default function SignUpPage() {
           you shared keep working.
         </p>
       </form>
-      <button
-        type="button"
-        className="link-btn"
-        onClick={() => navigate('/signin')}
-      >
-        I have an account
-      </button>
+      {toSignIn}
     </section>
   )
 }

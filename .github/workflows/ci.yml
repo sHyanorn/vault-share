@@ -397,7 +397,7 @@ jobs:
           (cd "$RUNNER_TEMP/server/vault-share" && bash -e "$RUNNER_TEMP/close.sh")
           session=$(curl --silent --show-error --cacert root.crt --retry 10 --retry-delay 2 --retry-all-errors "$SITE/api/v1/session")
           echo "$session"
-          test "$(echo "$session" | jq -r '"\(.uploads) \(.max_file_bytes)"')" = 'accounts 5000000000'
+          test "$(echo "$session" | jq -r '"\(.uploads) \(.signup) \(.max_file_bytes)"')" = 'accounts closed 5000000000'
           account=$(jq -n '{username: "late", salt: ("A" * 22), auth: ("A" * 43), sealed_key: ("A" * 80)}' \
             | curl --silent --show-error --cacert root.crt --json @- "$SITE/api/v1/account")
           echo "$account"
