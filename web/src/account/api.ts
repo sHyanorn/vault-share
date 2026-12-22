@@ -23,6 +23,7 @@ export interface SignUpRequest {
   salt: string
   auth: string
   sealed_key: string
+  invitation?: string
 }
 
 export interface PasswordRequest {
@@ -51,6 +52,14 @@ export interface KeptFileResponse {
 
 export function signUp(req: SignUpRequest): Promise<SessionResponse> {
   return request('POST', '/account', { body: req })
+}
+
+/** Throws ApiError 403 invitation_used, _expired or _unknown. */
+export function checkInvitation(invitation: string): Promise<void> {
+  return request('POST', '/account/invitation', {
+    body: { invitation },
+    status: 204,
+  })
 }
 
 export async function lookupSalt(username: string): Promise<string> {

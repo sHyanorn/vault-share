@@ -53,6 +53,7 @@ export function validUsername(username: string): boolean {
 export async function signUp(
   username: string,
   password: string,
+  invitation?: string,
 ): Promise<Account> {
   const name = normalizeUsername(username)
   if (!validUsername(name)) throw new Error('invalid username')
@@ -65,6 +66,7 @@ export async function signUp(
     salt: toBase64Url(salt),
     auth: toBase64Url(credentials.authSecret),
     sealed_key: toBase64Url(await sealAccountKey(credentials.wrappingKey, raw)),
+    invitation,
   })
   return remember(resp, raw)
 }

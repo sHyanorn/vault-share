@@ -24,6 +24,11 @@ const byCode: Record<Task, Record<string, string>> = {
       'Use 3 to 32 letters, digits, dots, dashes or underscores.',
     signup_closed: 'This server is not taking new accounts.',
     capacity: 'This server is not taking new accounts.',
+    invitation_used:
+      'This invitation is used up. If it was not you who used it, tell whoever sent it.',
+    invitation_expired: 'This invitation has expired. Ask for a new one.',
+    invitation_unknown:
+      'This server does not know this invitation. It was taken back, or the link is incomplete.',
     ticket_expired: 'That took too long. Sign in again.',
     unauthenticated: 'Your session ended. Sign in again.',
     network: unreachable,
