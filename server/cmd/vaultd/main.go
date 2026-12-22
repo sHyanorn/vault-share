@@ -208,9 +208,9 @@ func warnQuotaBeyondDisk(ctx context.Context, logger *slog.Logger, blobs blob.St
 	if err != nil {
 		return err
 	}
-	if quota-used > room-health.MinFreeBytes {
+	if quota-used > room-health.UploadReserveBytes {
 		logger.Warn("the quota is larger than the disk can hold; lower VAULT_MAX_TOTAL_BYTES or add space",
-			"quota", quota, "used", used, "free", room, "kept_free", health.MinFreeBytes)
+			"quota", quota, "used", used, "free", room, "kept_free", health.UploadReserveBytes)
 	}
 	return nil
 }

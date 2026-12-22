@@ -454,7 +454,7 @@ func (r *roomBlobs) Room(context.Context) (int64, error) { return r.room, nil }
 func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
 	const size = maxTestFileBytes
 	charge := store.Charge(size, 64)
-	disk := &roomBlobs{room: 2*charge + 1000 + health.MinFreeBytes}
+	disk := &roomBlobs{room: 2*charge + 1000 + health.UploadReserveBytes}
 	var logs bytes.Buffer
 	e := newEnvWith(t, func(o *Options) {
 		disk.Store = o.Blobs
@@ -482,7 +482,7 @@ func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
 			t.Fatalf("upload: %d", status)
 		}
 	}
-	disk.room = charge + health.MinFreeBytes
+	disk.room = charge + health.UploadReserveBytes
 	e.create(size, 1, 3600)
 }
 
@@ -514,7 +514,7 @@ func (e *endingBlobs) Room(context.Context) (int64, error) {
 // must not be in the one and missing from the other.
 func TestCreateCountsAnUploadThatEndsMeanwhile(t *testing.T) {
 	const size = maxTestFileBytes
-	disk := &endingBlobs{room: store.Charge(size, 64) + health.MinFreeBytes}
+	disk := &endingBlobs{room: store.Charge(size, 64) + health.UploadReserveBytes}
 	e := newEnvWith(t, func(o *Options) {
 		disk.Store = o.Blobs
 		o.Blobs = disk
