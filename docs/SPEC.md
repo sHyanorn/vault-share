@@ -86,6 +86,7 @@ The exact formats are in D012 and D019.
 3. For each file shared while signed in, the browser seals an entry under the account key, bound to the file id: the share secret, the link key and the delete token. "My files" lists the entries and their encrypted metadata; only the browser opens them
 4. Between page loads the browser keeps the account key sealed under a device key that the server derives from the session token, so it opens only while the session lasts. A sign-out removes that copy at once and counts as finished only when the server confirms it (D040)
 5. Optional TOTP (RFC 6238) adds a second step at sign-in, with recovery codes (D029)
+6. With sign-ups closed, an account is made with an invitation, the link `/invite#{token}` that the operator's `vaultd invite` prints. The token has 128 random bits, makes one account and expires; the page takes it out of the address and sends it in a request body (D049)
 
 ### Known limitations (to be documented in the threat model and README)
 
@@ -120,7 +121,7 @@ files
   created_at       INTEGER
   uploaded_at      INTEGER NULL      -- set once the ciphertext is stored
   charge           INTEGER           -- bytes counted against the storage quota
-  user_id          INTEGER NULL      -- the account that keeps the file (D030)
+  user_id          INTEGER NULL      -- the account that keeps the file (D030), or made it where uploads need one (D049)
   entry            BLOB NULL         -- sealed by the browser under the account key
 
 usage                                -- one row, kept by triggers on files
@@ -140,6 +141,9 @@ users                                -- D026, D027, D029
 account_ids                          -- one row: the next account id, above every id used before (D037)
   id, next
 
+invitations                          -- D049; a row stays after its use
+  id, token_hash UNIQUE, created_at, expires_at, used_at
+
 sessions
   token_hash, user_id, created_at, seen_at
 
@@ -153,7 +157,7 @@ audit_log
   id, event, file_id, user_id, ip_hash, ua_hash, created_at
 ```
 
-The server never sees a file's password (D019); the threat model lists how it can still tell that one exists. The audit log stores the client address and user agent only as keyed hashes, balancing traceability and privacy (D018). Tokens, tickets and recovery codes are kept as SHA-256 hashes; the account password never reaches the server (D026).
+The server never sees a file's password (D019); the threat model lists how it can still tell that one exists. The audit log stores the client address and user agent only as keyed hashes, balancing traceability and privacy (D018). The server knows which files an account keeps and, where uploads need an account, which it made. Tokens, tickets, invitations and recovery codes are kept as SHA-256 hashes; the account password never reaches the server (D026).
 
 ## 7. API
 
@@ -166,14 +170,15 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | GET | `/api/v1/files/{id}/content?token=` | Stream the ciphertext download; `Range: bytes=N-` resumes a transfer that was cut off (206) |
 | DELETE | `/api/v1/files/{id}/content?token=` | Confirm that the download arrived whole: spends the token and, after the last permitted download, removes the file unless another download token is pending |
 | DELETE | `/api/v1/files/{id}` | Delete using the delete token |
-| POST | `/api/v1/account` | Sign up with a username, the browser's salt, the auth secret and the sealed account key; starts a session |
+| POST | `/api/v1/account` | Sign up with a username, the browser's salt, the auth secret and the sealed account key, and an `invitation` where sign-ups are closed; starts a session |
+| POST | `/api/v1/account/invitation` | 204 while an invitation can make an account, else 403 `invitation_used`, `invitation_expired` or `invitation_unknown` |
 | POST | `/api/v1/account/salt` | The salt to derive with; a username without an account gets a stable one of its own |
 | POST | `/api/v1/session` | Sign in; returns a session, or a ticket when the account has a second step |
 | POST | `/api/v1/session/totp` | Complete a sign-in with a TOTP or recovery code |
 | GET | `/api/v1/session` | The signed-in account and the device key, or 401. Both answers also carry `max_file_bytes`, the largest ciphertext a create accepts, `uploads`, `open` or `accounts`, and `signup`, `open` or `closed` (D047) |
 | DELETE | `/api/v1/session` | Sign out; 204 with or without a live session |
 | POST | `/api/v1/account/password` | Change the password, which ends every other session |
-| DELETE | `/api/v1/account` | Delete the account and the files it keeps |
+| DELETE | `/api/v1/account` | Delete the account and its files |
 | POST | `/api/v1/account/totp/setup` | Draw a TOTP secret for an authenticator app |
 | POST, DELETE | `/api/v1/account/totp` | Turn two-factor sign-in on or off |
 | GET | `/api/v1/account/files` | List the account's files with their sealed entries |
@@ -231,7 +236,7 @@ Sharing needs no account. With one, every file you share appears under My files,
 - **Sessions.** An HttpOnly `__Host-` cookie with SameSite=Strict, ending after an hour idle or a day in all. Between page loads the browser keeps the account key sealed under a key the server releases only to the live session. A sign-out the server did not confirm is shown as pending and sent again, and a session that could not be checked is shown as such, not as signed out.
 - **Two-factor sign-in.** Optional TOTP with any authenticator app, and ten one-time recovery codes.
 
-There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working. `VAULT_SIGNUP=closed` turns sign-ups off, and `VAULT_UPLOADS=accounts` lets only signed-in users upload.
+There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working. `VAULT_SIGNUP=closed` leaves sign-ups to the operator's invitations, and `VAULT_UPLOADS=accounts` lets only signed-in users upload.
 
 ### Security
 

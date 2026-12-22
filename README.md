@@ -75,18 +75,15 @@ VAULT_DOMAIN=share.example.com
 VAULT_MAX_FILE_BYTES=5000000000
 VAULT_MAX_TOTAL_BYTES=40000000000
 VAULT_UPLOADS=accounts
+VAULT_SIGNUP=closed
 END
 docker compose up --build -d
+docker compose exec vaultd /vaultd invite
 ```
 
-Create an account for each person who may upload, and close sign-ups at once. Until then anyone who reaches the server can sign up too. One address can create five accounts an hour:
+The last command prints a link that makes one account, once, within 72 hours. Open it to make yours, and run the command again for each person who may upload.
 
-```bash
-echo VAULT_SIGNUP=closed >> .env
-docker compose up -d
-```
-
-- **Who may upload.** Only those accounts; recipients need none. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk, even with sign-ups closed.
+- **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
 - **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
 - **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts.
 
@@ -117,8 +114,8 @@ The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run t
 
 - **A compromised server** can send JavaScript that steals keys. Most web-based encryption tools share this weakness. Checking the client against the release covers only what the server sends the person checking, after the fact: a server can send the released client to them and a changed one to others, on any visit.
 - **A leaked link is a leaked file.** A password slows offline guessing down, but cannot stop it. The [threat model](docs/security/THREAT_MODEL.md) lists how the server can still tell that a password exists.
-- **What the server sees.** It knows each file's size and when it was uploaded and downloaded.
-- **Accounts link files.** The server knows which files an account keeps and when they were shared, though not what they are. A captured account password opens all of them. There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working.
+- **What the server sees.** It knows each file's size, when it was uploaded and downloaded, and which account keeps it or, where uploads need an account, made it.
+- **Accounts.** A captured account password opens all the account's files. There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working.
 - **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.

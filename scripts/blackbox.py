@@ -178,9 +178,10 @@ def totp(secret, steps=0):
 
 
 class Tester:
-    def __init__(self, client, http=None):
+    def __init__(self, client, http=None, invitation=None):
         self.c = client
         self.http = http
+        self.invitation = invitation
         self.shares = []
         self.accounts = []
         self.counts = {"PASS": 0, "FAIL": 0, "SKIP": 0}
@@ -244,14 +245,18 @@ class Tester:
         five an hour, and the browser checks and end-to-end tests need theirs."""
         if not self.accounts:
             acct = Account("bb-" + secrets.token_hex(5))
-            r = acct.absorb(self.c.json("POST", ACCOUNT, {
-                "username": acct.username, "salt": b64(acct.salt), "auth": b64(acct.auth), "sealed_key": b64(acct.sealed),
-            }))
+            r = acct.absorb(self.sign_up(acct, self.invitation))
             if r.status != 201:
                 raise RuntimeError(f"sign-up answered {r.status} {r.body[:80]!r}")
             acct.signup = r
             self.accounts.append(acct)
         return self.accounts[0]
+
+    def sign_up(self, acct, invitation=None):
+        return self.c.json("POST", ACCOUNT, {
+            "username": acct.username, "salt": b64(acct.salt), "auth": b64(acct.auth), "sealed_key": b64(acct.sealed),
+            **({"invitation": invitation} if invitation else {}),
+        })
 
     def sign_in(self, acct, auth=None, wait=True):
         """The first step of a sign-in; cookies it sets go to acct."""
@@ -908,6 +913,19 @@ def check_accounts_only(t):
     t.ok(body.status == 200 and body.body == share.content, "a download needs no account", f"{body.status} {body.code}")
 
 
+def check_invitation(t):
+    """For an instance with sign-ups closed and the token of an open
+    invitation, which it uses up."""
+    def refused(what, invitation, code):
+        r = t.sign_up(Account("bb-" + secrets.token_hex(5)), invitation)
+        t.ok(r.status == 403 and r.code == code, what, f"{r.status} {r.code}")
+
+    refused("no account without an invitation", None, "signup_closed")
+    refused("no account with a made-up one", b64(secrets.token_bytes(16)), "invitation_unknown")
+    t.ok(t.account().signup.status == 201, "an invitation makes an account")
+    refused("and no second one", t.invitation, "invitation_used")
+
+
 CHECKS = [
     ("tls", check_tls), ("redirect", check_redirect), ("headers", check_headers), ("page", check_page),
     ("cache", check_cache), ("cors", check_cors), ("cross-site", check_cross_site), ("methods", check_methods),
@@ -919,7 +937,7 @@ CHECKS = [
     ("stalled-upload", check_stalled_upload),
 ]
 # Run only when named.
-EXTRA = [("accounts-only", check_accounts_only)]
+EXTRA = [("invitation", check_invitation), ("accounts-only", check_accounts_only)]
 
 
 def main():
@@ -927,6 +945,7 @@ def main():
     parser.add_argument("base_url", help="origin of the instance, e.g. https://localhost")
     parser.add_argument("--cafile", help="CA certificate that signs the instance's TLS certificate")
     parser.add_argument("--http-url", help="plain HTTP origin that should redirect to base_url")
+    parser.add_argument("--invitation", help="token of an open invitation, for an instance with sign-ups closed")
     parser.add_argument("--only", action="append", choices=[name for name, _ in CHECKS + EXTRA], help="run only these checks")
     parser.add_argument("--remote", action="store_true",
                         help="confirm that non-local targets are instances you operate. Limits count per client "
@@ -943,7 +962,8 @@ def main():
         if not local and not args.remote:
             sys.exit(f"{host} is not local; pass --remote if it is an instance you operate")
 
-    t = Tester(Client(args.base_url, args.cafile), Client(args.http_url) if args.http_url else None)
+    t = Tester(Client(args.base_url, args.cafile), Client(args.http_url) if args.http_url else None,
+               args.invitation)
     print(f"vault-share black-box checks against {args.base_url}")
     for name, check in [c for c in CHECKS + EXTRA if c[0] in args.only] if args.only else CHECKS:
         t.check = name
