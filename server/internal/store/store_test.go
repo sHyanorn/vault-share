@@ -141,6 +141,22 @@ func TestFileRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReceivedFollowsTheLastUpload(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	mustCreate(t, s, sample("x"), false)
+	for _, n := range []int64{0, 700, 300} {
+		if n > 0 {
+			if err := s.SetReceived(ctx, "x", n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f, err := s.GetFile(ctx, "x"); err != nil || f.Received != n {
+			t.Errorf("received %d (%v), want %d", f.Received, err, n)
+		}
+	}
+}
+
 func TestDeleteIfPending(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()

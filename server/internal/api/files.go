@@ -125,7 +125,8 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	refund, wait, ok := h.storage.take(bucketFrom(ctx), store.Charge(req.Size, len(meta)))
+	bucket, charge := bucketFrom(ctx), store.Charge(req.Size, len(meta))
+	wait, ok := h.storage.take(bucket, charge)
 	if !ok {
 		w.Header().Set("Retry-After", retryAfter(wait))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
@@ -147,12 +148,12 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := h.store.CreateFile(ctx, f, h.quota)
 	if err != nil {
-		refund()
+		h.storage.give(bucket, charge)
 		internalError(w, h.log, "create file", err)
 		return
 	}
 	if !created {
-		refund()
+		h.storage.give(bucket, charge)
 		storageFull(w)
 		return
 	}
@@ -209,10 +210,22 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "conflict", "content already uploaded")
 		return
 	}
+	// What an earlier upload brought is written again, so it is charged again.
+	if wait, ok := h.storage.take(bucketFrom(ctx), f.Received); !ok {
+		w.Header().Set("Retry-After", retryAfter(wait))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
+		return
+	}
 	// The body has until the share expires, and at most maxTransferTime.
 	left := f.ExpiresAt.Sub(h.now())
 	body := newUploadBody(w, http.MaxBytesReader(w, r.Body, f.SizeBytes), min(left, maxTransferTime))
 	err = h.blobs.Put(ctx, f.ID, f.SizeBytes, body)
+	if err != nil {
+		// Also when the client is gone: remove needs it for the budget.
+		if err := h.store.SetReceived(context.WithoutCancel(ctx), f.ID, body.received); err != nil {
+			h.log.Error("record what arrived", "id", f.ID, "err", err)
+		}
+	}
 	switch {
 	case errors.Is(err, blob.ErrExists):
 		writeError(w, http.StatusConflict, "conflict", "content already uploaded")
@@ -566,7 +579,8 @@ func (h *files) burn(ctx context.Context, id string, now time.Time) {
 	}
 }
 
-// remove deletes the file early with the owner token.
+// remove deletes the file early with the owner token. A record whose content
+// did not arrive whole gives its client budget back (D021).
 func (h *files) remove(w http.ResponseWriter, r *http.Request) {
 	f, ok := h.ownerFile(w, r)
 	if !ok {
@@ -580,6 +594,12 @@ func (h *files) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.store.Release(f.ID)
 	ctx := r.Context()
+	// An upload or another delete may have ended since the lookup.
+	f, err := h.store.GetFile(ctx, f.ID)
+	if err != nil {
+		h.lookupError(w, r, "load file", err)
+		return
+	}
 	if err := h.blobs.Delete(ctx, f.ID); err != nil {
 		internalError(w, h.log, "delete content", err)
 		return
@@ -588,8 +608,21 @@ func (h *files) remove(w http.ResponseWriter, r *http.Request) {
 		internalError(w, h.log, "delete file", err)
 		return
 	}
+	h.storage.give(bucketFrom(ctx), unspent(f, h.now()))
 	h.audit.Record(ctx, audit.FileDeleted, f.ID, clientFrom(ctx))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unspent is the budget a deleted record gives back: the content that never
+// arrived, less for each minute the record held its place in the quota and
+// nothing after UploadGrace. Without that factor a client that sends nothing
+// could hold its whole budget all day by reserving it anew (D021).
+func unspent(f store.File, now time.Time) int64 {
+	left := 1 - now.Sub(f.CreatedAt).Seconds()/store.UploadGrace.Seconds()
+	if f.Uploaded || left <= 0 {
+		return 0
+	}
+	return int64(float64(f.SizeBytes-f.Received) * min(left, 1))
 }
 
 // liveFile loads the file named in the path if it can be downloaded now.
@@ -670,12 +703,13 @@ func (h *files) lookupError(w http.ResponseWriter, r *http.Request, what string,
 // the body itself failed, so a storage error is not reported as the client's
 // fault. Deadlines are wall-clock, hence time.Now.
 type uploadBody struct {
-	r     io.Reader
-	rc    *http.ResponseController
-	end   time.Time
-	moved int // bytes read since the deadline was extended
-	err   error
-	atEnd bool // whether the deadline is end
+	r        io.Reader
+	rc       *http.ResponseController
+	end      time.Time
+	received int64
+	moved    int // bytes read since the deadline was extended
+	err      error
+	atEnd    bool // whether the deadline is end
 }
 
 func newUploadBody(w http.ResponseWriter, r io.Reader, limit time.Duration) *uploadBody {
@@ -694,6 +728,7 @@ func (b *uploadBody) extend() {
 
 func (b *uploadBody) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
+	b.received += int64(n)
 	if b.moved += n; b.moved >= progressBytes {
 		b.moved = 0
 		b.extend()
