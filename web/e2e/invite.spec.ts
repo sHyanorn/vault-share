@@ -54,3 +54,21 @@ test('an invitation that makes no account says why', async ({ page }) => {
   await page.goto(link())
   await expect(card(page)).toContainText('This invitation has expired.')
 })
+
+test('an invitation that could not be checked still shows the form', async ({
+  page,
+}) => {
+  for (const status of [500, 429, 0]) {
+    await page.route('**/api/v1/account/invitation', (route) =>
+      status === 0
+        ? route.abort()
+        : route.fulfill({
+            status,
+            json: { error: { code: 'internal', message: '' } },
+          }),
+    )
+    await page.goto('about:blank')
+    await page.goto(`/invite#${randomBytes(16).toString('base64url')}`)
+    await expect(page.getByLabel('Username')).toBeVisible()
+  }
+})

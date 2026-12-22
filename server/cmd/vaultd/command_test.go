@@ -136,9 +136,25 @@ func TestCommandsBesideARunningServer(t *testing.T) {
 	if link == nil {
 		t.Fatal("invite prints no link")
 	}
-	if list := run("accounts"); !regexp.MustCompile(`(?m)^invite:1 +\d{4}-\d\d-\d\d \d\d:\d\d UTC +\d{4}-\d\d-\d\d \d\d:\d\d UTC$`).MatchString(list) {
-		t.Errorf("the open invitation is not listed:\n%s", list)
+	// How long the listed invitation works, to the minute.
+	valid := func(name string) time.Duration {
+		t.Helper()
+		row := regexp.MustCompile(`(?m)^` + name + ` +(\S+ \S+ UTC) +(\S+ \S+ UTC)$`).FindStringSubmatch(run("accounts"))
+		if row == nil {
+			t.Fatalf("%s is not listed", name)
+		}
+		made, _ := time.Parse(timeFormat, row[1])
+		expires, _ := time.Parse(timeFormat, row[2])
+		return expires.Sub(made)
 	}
+	if got := valid("invite:1"); got != 72*time.Hour {
+		t.Errorf("an invitation works for %v, want 72h", got)
+	}
+	run("invite", "-expires", "90m")
+	if got := valid("invite:2"); got != 90*time.Minute {
+		t.Errorf("-expires 90m works for %v", got)
+	}
+	run("remove", "invite:2")
 	auth := strings.Repeat("A", 43)
 	signup := fmt.Sprintf(`{"username":"alice","salt":%q,"auth":%q,"sealed_key":%q,"invitation":%q}`,
 		strings.Repeat("A", 22), auth, strings.Repeat("A", 80), link[1])
@@ -191,10 +207,10 @@ func TestCommandsBesideARunningServer(t *testing.T) {
 		t.Errorf("last audit entry: %+v %v", last, err)
 	}
 	run("invite")
-	if out := run("remove", "invite:2"); out != "invite:2 is taken back\n" {
+	if out := run("remove", "invite:3"); out != "invite:3 is taken back\n" {
 		t.Errorf("remove printed %q", out)
 	}
-	for _, name := range []string{"invite:2", "invite:1", "invite:", "invite:x"} {
+	for _, name := range []string{"invite:3", "invite:1", "invite:", "invite:x"} {
 		if _, notes, err := operate(t, dir, "remove", name); err == nil || !strings.Contains(notes, "no open invitation") {
 			t.Errorf("remove %s: %v %q", name, err, notes)
 		}
