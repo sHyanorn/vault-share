@@ -9,6 +9,13 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Web client
 
+- A tab closed halfway no longer loses a one-download link. The browser keeps the download token and the encrypted metadata until the file has arrived or the token expires, 3 hours and 5 minutes at most, so the same browser opens the link again, says "Download not finished" and downloads from the start. The key is never stored, and any other browser gets a 404 as before. The browser asks before a tab with an upload or a download under way is closed (6e9c9d3; D045).
+- A folder, dropped or chosen with "Choose a folder", goes up as one zip named after it, with the paths inside it kept and empty folders left out (944cc55; D041).
+- The upload page shows the server's file limit and refuses a larger file when it is chosen. It used to refuse it after "Create link", without the limit (2cd8ea0, 37b6ba3; D044).
+- A file that was moved, changed or deleted after it was chosen says that it could not be read, where the page blamed the connection. "Too many uploads" says how long to wait, and "The service is full" says what may help (37b6ba3; D044).
+- A download whose connection dropped says "Waiting for the connection" and that it goes on by itself, where it stood at its percentage. After a minute without a byte it asks the server again, also when the network reported no error (37b6ba3; D044).
+- A failed upload deletes its record at once, and again before the next try (14ded97; D021).
+- Where uploads need an account, the upload page asks a visitor to sign in, and a session that ends after a file was chosen keeps the choice (dbbce3b; D047).
 - Safari, and Chromium-based browsers without the save dialog, hand a download to the browser through a service worker as it is decrypted, where they used to collect the whole file in a Blob first. A record that fails to decrypt fails the download in the browser's list of downloads, and so does closing the page. Firefox, browsers without Web Locks, and a browser where the worker cannot start save a Blob as before (aa4b9f1, 76370eb, 262daf7; D015).
 - A download cancelled in the browser's list of downloads stops the page, which says so (aa4b9f1; D015).
 - A download whose service worker the browser stops says the connection was interrupted, where the page used to wait for good. WebKit stops the worker when a download is cancelled while a record is on its way to it, and loads every page that shared the worker's process again (7c68aee, 56d1779; D015).
@@ -18,11 +25,22 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Server
 
+- An upload that did not arrive whole no longer costs its whole size of the daily budget. Deleting its record gives back the bytes that never came, less for each minute since the create and nothing after an hour. A second upload to the same record is charged for what the first one brought (14ded97; D021).
+- A create the disk cannot hold answers 503 `capacity` at once, where the upload failed at its end with a 500. 128 MiB of the disk stay free, so uploads no longer stop the database and with it the downloads (7e2290b, 2cd8ea0; D046, D044).
+- Both answers of `GET /api/v1/session` carry `max_file_bytes` and `uploads`, and the 429 for the daily budget carries `Retry-After` (2cd8ea0, dbbce3b; D044, D047).
 - vaultd answers 404 under `/dl/`, where the service worker answers downloads, instead of serving the web client's page, so a retry from the browser's list of downloads saves no page as the file (aa4b9f1; D015).
 - A download token is spent when the recipient's browser confirms with `DELETE /api/v1/files/{id}/content?token=` that the file arrived whole, or when it expires, instead of once a transfer has sent the content, so a one-download link survives a cut at any point of the download. Until then the token fetches the ciphertext again, within the 6 hours 5 minutes after its issue that 1.1.0 already allowed. A client of 1.1.0 or before never confirms, and its file stays until the token expires, 3 hours and 5 minutes after it was issued (a14e7ad, 03744ca; D014).
 - A download resumed from byte N reads the content from that byte. It used to read the first N bytes and drop them while the transfer's deadline ran, so on a slow S3 service a large file could not be resumed at all. S3 is now asked for `Range: bytes=N-`, and the disk store seeks (a704e82; D014).
 - The 429 for too many uploads or downloads in progress carries `Retry-After: 60`, the longest a transfer that moves nothing keeps its place, as the 429 of the request budgets carries one (bd23005; D014).
 - An upload that starts an hour or more after its share was created gets 404, as the share would have been purged by then. A client that sent the content again at once after each cut could keep a share pending, and its charge against the storage quota, until the share expired, up to seven days (6c3d8e1; D021).
+
+### Operators
+
+- The README has a section on putting vault-share on a server, from the domain to an upgrade, and CI runs its commands (53aa13c).
+- `VAULT_UPLOADS=accounts` lets only signed-in users upload; downloads still need no account. The default, `open`, changes nothing. Together with `VAULT_SIGNUP=closed` it keeps strangers from filling the disk (dbbce3b; D047).
+- vaultd logs a warning at the start when the quota is larger than the disk can hold, and names the limit when it refuses an upload: the quota with its use, or the disk with its room. docs/OPERATIONS.md explains each message. With S3 only the quota is checked (7e2290b; D046).
+- A stalled upload is told so through Caddy too. Caddy 2.11 cut it off after the same minute as vaultd and answered an empty 502. A Caddyfile of your own needs `read_body_idle 70s` in its `timeouts` (d00fa26; D044).
+- The database gets two small migrations at the first start, a column and an index. Files, links and accounts stay.
 
 ### Client manifest
 

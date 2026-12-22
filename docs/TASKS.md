@@ -76,3 +76,10 @@
 - [x] Release images on GHCR, checked against the client manifest and attested (D042)
 - [x] Download tokens spent when the recipient confirms the whole file (D014)
 - [x] Releases started by hand on GitHub's Actions page (D043)
+- [x] Failures that name their cause (D044)
+- [x] Downloads start over in the same browser after a closed tab (D045)
+- [x] Budget given back for uploads that did not arrive (D021)
+- [x] Free space checked before an upload (D046)
+- [x] Uploads for accounts only (D047)
+- [x] Folders shared as one zip (D041)
+- [x] Server setup in the README, run in CI
