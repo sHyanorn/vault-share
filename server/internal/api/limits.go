@@ -135,12 +135,11 @@ func (s *limiterSet) allow(key string) bool {
 	return s.lookup(key, now).AllowN(now, 1)
 }
 
-// take spends n tokens from key's bucket if they are there now, and returns
-// a function that gives them back. Refused, it returns how long until they
-// are there; n must not exceed the bucket.
-func (s *limiterSet) take(key string, n int64) (refund func(), wait time.Duration, ok bool) {
+// take spends n tokens from key's bucket if they are there now. Refused, it
+// returns how long until they are; n must not exceed the bucket.
+func (s *limiterSet) take(key string, n int64) (wait time.Duration, ok bool) {
 	if n > int64(s.burst) {
-		return nil, rate.InfDuration, false
+		return rate.InfDuration, false
 	}
 	s.mu.Lock()
 	now := s.now()
@@ -148,15 +147,24 @@ func (s *limiterSet) take(key string, n int64) (refund func(), wait time.Duratio
 	s.mu.Unlock()
 	r := lim.ReserveN(now, int(n)) // #nosec G115 -- n is at most s.burst, an int
 	if !r.OK() {
-		return nil, rate.InfDuration, false
+		return rate.InfDuration, false
 	}
 	if wait := r.DelayFrom(now); wait > 0 {
 		r.CancelAt(now)
-		return nil, wait, false
+		return wait, false
 	}
-	// CancelAt only reverses a reservation when given a time at or before
-	// the reservation's own, so the refund reuses now.
-	return func() { r.CancelAt(now) }, 0, true
+	return 0, true
+}
+
+// give puts n tokens that take spent back into key's bucket, up to its
+// burst. A limiter takes a negative count as tokens that arrive; Reservation
+// has no way to give back a part, or after more was taken.
+func (s *limiterSet) give(key string, n int64) {
+	s.mu.Lock()
+	now := s.now()
+	lim := s.lookup(key, now)
+	s.mu.Unlock()
+	lim.AllowN(now, -int(n)) // #nosec G115 -- take spent n, an int
 }
 
 // retryAfter is wait as a Retry-After header, in whole seconds.

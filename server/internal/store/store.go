@@ -177,6 +177,8 @@ type File struct {
 	ExpiresAt      time.Time
 	CreatedAt      time.Time
 	Uploaded       bool
+	// Received is how much content the last upload brought when it broke off.
+	Received int64
 }
 
 // Live reports whether the file can be downloaded at now.
@@ -222,10 +224,10 @@ func (s *Store) GetFile(ctx context.Context, id string) (File, error) {
 	var uploaded sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
-			downloads_left, expires_at, created_at, uploaded_at
+			downloads_left, expires_at, created_at, uploaded_at, received
 		FROM files WHERE id = ?`, id).Scan(
 		&f.ID, &f.SizeBytes, &f.MetaCiphertext, &f.AuthKey, &f.OwnerTokenHash,
-		&f.DownloadsLeft, &expires, &created, &uploaded)
+		&f.DownloadsLeft, &expires, &created, &uploaded, &f.Received)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, ErrNotFound
 	}
@@ -248,6 +250,12 @@ func (s *Store) FileExists(ctx context.Context, id string) (bool, error) {
 func (s *Store) MarkUploaded(ctx context.Context, id string, at time.Time) (bool, error) {
 	return s.changed(s.db.ExecContext(ctx,
 		`UPDATE files SET uploaded_at = ? WHERE id = ? AND uploaded_at IS NULL`, at.Unix(), id))
+}
+
+// SetReceived records how many bytes an upload brought before it broke off.
+func (s *Store) SetReceived(ctx context.Context, id string, n int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE files SET received = ? WHERE id = ?`, n, id)
+	return err
 }
 
 // DeleteFile removes the record and, through the cascade, its download tokens.

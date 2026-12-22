@@ -53,6 +53,8 @@ export default function UploadPage() {
   const [maxDownloads, setMaxDownloads] = useState(1)
   const [password, setPassword] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' })
+  /** Records whose content did not arrive, by id, with their owner tokens. */
+  const unsent = useRef(new Map<string, string>())
   const account = useAccount()
   // An opened field left empty means no password.
   const shortPassword = Boolean(password) && passwordTooShort(password!)
@@ -82,12 +84,28 @@ export default function UploadPage() {
     setUpload(chosen)
   }
 
+  /**
+   * Deletes what failed uploads left, which gives back their place in the
+   * quota and budget (D021). One that cannot be deleted now is tried again.
+   */
+  async function discardUnsent() {
+    for (const [id, ownerToken] of unsent.current) {
+      try {
+        await deleteShare(id, ownerToken)
+        unsent.current.delete(id)
+      } catch {
+        // The server deletes the record within the hour.
+      }
+    }
+  }
+
   async function start() {
     if (!upload) return
     setPhase({
       kind: 'working',
       progress: { phase: 'encrypting', fraction: 0 },
     })
+    await discardUnsent()
     try {
       const share = await uploadFile(
         upload,
@@ -95,14 +113,17 @@ export default function UploadPage() {
           expiresIn,
           maxDownloads,
           password: password || undefined,
+          onCreated: (id, ownerToken) => unsent.current.set(id, ownerToken),
           keep: account ? (created) => keepShare(account, created) : undefined,
         },
         (progress) => setPhase({ kind: 'working', progress }),
       )
+      unsent.current.delete(share.id)
       setPhase({ kind: 'done', share })
     } catch (error) {
       setPhase({ kind: 'error', message: describeError(error, 'upload') })
     }
+    void discardUnsent()
   }
 
   /** Back to the form for another try, its options as they were. */

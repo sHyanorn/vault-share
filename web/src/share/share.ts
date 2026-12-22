@@ -35,6 +35,8 @@ export interface UploadOptions {
   maxDownloads: number
   /** When set, the link carries the secret wrapped under this password. */
   password?: string
+  /** Called once the server has a record, before the content goes up. */
+  onCreated?: (id: string, ownerToken: string) => void
   /**
    * When set, called before the content goes up, so a file whose upload
    * breaks off is already kept. Resolves to whether it was kept.
@@ -95,6 +97,7 @@ export async function uploadFile(
     expires_in: options.expiresIn,
     max_downloads: options.maxDownloads,
   })
+  options.onCreated?.(created.id, created.owner_token)
   const kept = await options.keep?.({
     id: created.id,
     ownerToken: created.owner_token,

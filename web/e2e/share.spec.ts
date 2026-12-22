@@ -308,6 +308,48 @@ test('a file deleted after it was chosen says it could not be read', async ({
   }
 })
 
+// The delete right after the failure cannot reach the server either, so it
+// goes out again before the second try (D021).
+test('a failed upload deletes its record before the next try', async ({
+  page,
+}) => {
+  let down = true
+  const sent: string[] = []
+  await page.route('**/api/v1/files**', async (route) => {
+    const method = route.request().method()
+    const url = new URL(route.request().url())
+    // An upload over HTTP/1.1 is tried as a stream and then as a Blob.
+    const step = `${method} ${url.pathname.split('/')[4] ?? ''}`
+    if (method !== 'PUT' || sent.at(-1) !== step) sent.push(step)
+    if (down && method !== 'POST') await route.abort('internetdisconnected')
+    else await route.fallback()
+  })
+  await page.goto('/')
+  await page.setInputFiles('input[type=file]', {
+    name: 'retry.bin',
+    mimeType: 'application/octet-stream',
+    buffer: randomBytes(1000),
+  })
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText('Upload failed')).toBeVisible()
+  await expect.poll(() => sent.length).toBe(3)
+  down = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('Your link is ready')).toBeVisible()
+  const [, first] = sent[1]!.split(' ')
+  const second = (await page.locator('.share-link code').first().innerText())
+    .split('/f/')[1]!
+    .split('#')[0]
+  expect(sent).toEqual([
+    'POST ',
+    `PUT ${first}`,
+    `DELETE ${first}`,
+    `DELETE ${first}`,
+    'POST ',
+    `PUT ${second}`,
+  ])
+})
+
 async function writeRandomFile(path: string, mib: number) {
   const file = await open(path, 'w')
   for (let i = 0; i < mib; i++) await file.write(randomBytes(1 << 20))

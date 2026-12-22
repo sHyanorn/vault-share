@@ -454,18 +454,26 @@ func TestStorageBudgetPerClient(t *testing.T) {
 		}
 	}
 	alice, bob := "198.51.100.1", "198.51.100.2"
+	owned := func(method, path string, f createResponse, body any) int {
+		status, _ := e.request(method, path, body,
+			map[string]string{"X-Forwarded-For": alice, "Authorization": "Bearer " + f.OwnerToken}, nil)
+		return status
+	}
+	remove := func(f createResponse) int { return owned(http.MethodDelete, "/api/v1/files/"+f.ID, f, nil) }
 	status, _ := create(alice)
 	expect("first file", status, http.StatusCreated)
 	status, second := create(alice)
 	expect("second file", status, http.StatusCreated)
 	status, _ = create(alice)
 	expect("over the quota", status, http.StatusServiceUnavailable)
-	expect("delete", e.remove(second.ID, second.OwnerToken), http.StatusNoContent)
+	expect("delete", remove(second), http.StatusNoContent)
 	// The refused create was refunded, so the third share of budget is still there.
 	status, third := create(alice)
 	expect("third file after the refund", status, http.StatusCreated)
-	expect("delete", e.remove(third.ID, third.OwnerToken), http.StatusNoContent)
-	// Deleting frees quota, not budget: alice has spent all three shares.
+	expect("upload", owned(http.MethodPut, third.UploadURL, third, randomBytes(maxTestFileBytes)), http.StatusNoContent)
+	expect("delete", remove(third), http.StatusNoContent)
+	// Deleting a file that arrived whole frees quota, not budget: alice has
+	// spent two shares and the overhead of the second.
 	status, _ = create(alice)
 	expect("fourth file from one client", status, http.StatusTooManyRequests)
 	status, _ = create(bob)
@@ -526,16 +534,24 @@ func TestStorageBudgetSaysWhenToRetry(t *testing.T) {
 
 func TestStorageRefundWithARealClock(t *testing.T) {
 	set := newLimiterSet(Budget{PerMinute: 1, Burst: 100}, time.Now)
-	refund, _, ok := set.take("k", 100)
-	if !ok {
+	if _, ok := set.take("k", 100); !ok {
 		t.Fatal("first take refused")
 	}
 	time.Sleep(5 * time.Millisecond)
-	refund()
-	if _, _, ok := set.take("k", 100); !ok {
+	set.give("k", 100)
+	if _, ok := set.take("k", 100); !ok {
 		t.Error("the refund did not restore the tokens")
 	}
-	if _, _, ok := set.take("k", 101); ok {
+	// What is given to a full bucket is lost.
+	set.give("k", 100)
+	set.give("k", 100)
+	if _, ok := set.take("k", 100); !ok {
+		t.Error("the refund did not restore the tokens")
+	}
+	if _, ok := set.take("k", 100); ok {
+		t.Error("a bucket held more than its burst")
+	}
+	if _, ok := set.take("k", 101); ok {
 		t.Error("a take above the burst was granted")
 	}
 }
