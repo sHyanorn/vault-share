@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -725,5 +726,59 @@ func TestTransactionsThatReadThenWriteSucceed(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow(`SELECT totp_failures FROM users WHERE id = ?`, id).Scan(&n); err != nil || n != 16 {
 		t.Errorf("16 transactions counted %d (%v)", n, err)
+	}
+}
+
+// A command may meet a wrong directory or the database of another version,
+// whose server may be running on it. It changes neither (D049).
+func TestOpenExistingCreatesAndMigratesNothing(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "vault.db")
+	if _, err := OpenExisting(ctx, path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a database was made: %v", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenExisting(ctx, path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("empty: %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+		t.Errorf("the empty file was written to: %v %v", info, err)
+	}
+
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	beside, err := OpenExisting(ctx, path)
+	if err != nil {
+		t.Fatalf("beside an open store: %v", err)
+	}
+	beside.Close()
+	for _, tc := range []struct{ change, want string }{
+		{`DELETE FROM schema_migrations WHERE version = (SELECT MAX(version) FROM schema_migrations)`, "start this version's server once first"},
+		{`INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 0)`, "from a later version"},
+	} {
+		if _, err := s.db.Exec(tc.change); err != nil {
+			t.Fatal(err)
+		}
+		var before, after int
+		count := func(n *int) {
+			if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		count(&before)
+		if _, err := OpenExisting(ctx, path); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v, want %q", err, tc.want)
+		}
+		if count(&after); after != before {
+			t.Errorf("%d migrations applied by a command", after-before)
+		}
 	}
 }

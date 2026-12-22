@@ -92,6 +92,46 @@ func insertUser(ctx context.Context, tx *sql.Tx, u User, max int) (int64, error)
 	return res.LastInsertId()
 }
 
+// AccountSummary is an account as the operator sees it.
+type AccountSummary struct {
+	Username  string
+	CreatedAt time.Time
+	// SignedIn is the last sign-in the audit log holds, or zero.
+	SignedIn time.Time
+	// Files counts those that can still be downloaded or are on their way.
+	Files int
+}
+
+// Accounts lists the accounts, oldest first. signIn is the audit event of a
+// sign-in.
+func (s *Store) Accounts(ctx context.Context, signIn string, now time.Time) ([]AccountSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.username, u.created_at, l.at,
+			(SELECT COUNT(*) FROM files f WHERE f.user_id = u.id AND f.expires_at > ? AND f.downloads_left > 0)
+		FROM users u LEFT JOIN (
+			SELECT user_id, MAX(created_at) AS at FROM audit_log WHERE event = ? GROUP BY user_id) l ON l.user_id = u.id
+		ORDER BY u.id`, now.Unix(), signIn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var accounts []AccountSummary
+	for rows.Next() {
+		var a AccountSummary
+		var created int64
+		var signedIn sql.NullInt64
+		if err := rows.Scan(&a.Username, &created, &signedIn, &a.Files); err != nil {
+			return nil, err
+		}
+		a.CreatedAt = time.Unix(created, 0).UTC()
+		if signedIn.Valid {
+			a.SignedIn = time.Unix(signedIn.Int64, 0).UTC()
+		}
+		accounts = append(accounts, a)
+	}
+	return accounts, rows.Err()
+}
+
 // UserByName returns the account or ErrNotFound.
 func (s *Store) UserByName(ctx context.Context, username string) (User, error) {
 	u, err := scanUser(s.db.QueryRowContext(ctx,

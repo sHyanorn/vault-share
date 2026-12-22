@@ -72,11 +72,70 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	_ = f.Close()
+	db, err := connect(path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := migrate(ctx, db, dir); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{db: db, claimed: map[string]bool{}}, nil
+}
+
+// OpenExisting opens the database at path for a command, which may run beside
+// a server. It neither creates a database nor migrates one, since an older
+// server may be using it (D049).
+func OpenExisting(ctx context.Context, path string) (*Store, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() == 0 {
+		return nil, fmt.Errorf("%s is empty: %w", path, fs.ErrNotExist)
+	}
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return nil, err
+	}
+	want, err := version(entries[len(entries)-1])
+	if err != nil {
+		return nil, err
+	}
+	db, err := connect(path)
+	if err != nil {
+		return nil, err
+	}
+	var have int
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("schema version: %w", err)
+	case have < want:
+		err = errors.New("the schema is from an earlier version; start this version's server once first")
+	case have > want:
+		err = errors.New("the schema is from a later version; use the vaultd of that version")
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db, claimed: map[string]bool{}}, nil
+}
+
+// connect opens the database file at path, which must exist.
+func connect(path string) (*sql.DB, error) {
 	// Transactions take the write lock when they begin. A deferred one that
 	// reads before it writes fails at once, past busy_timeout, when another
 	// connection wrote in between.
 	dsn := "file:" + path +
-		"?_pragma=busy_timeout(5000)" +
+		"?mode=rw" +
+		"&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(ON)" +
@@ -89,16 +148,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// without piling up connections that would only wait on busy_timeout.
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
-	dir, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if err := migrate(ctx, db, dir); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	return &Store{db: db, claimed: map[string]bool{}}, nil
+	return db, nil
 }
 
 func (s *Store) Close() error {
@@ -118,9 +168,9 @@ func migrate(ctx context.Context, db *sql.DB, dir fs.FS) error {
 	}
 	for _, entry := range entries { // fs.ReadDir sorts by name, so 0001 runs before 0002
 		name := entry.Name()
-		version, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
+		version, err := version(entry)
 		if err != nil {
-			return fmt.Errorf("migration %q: bad version prefix", name)
+			return err
 		}
 		var applied int
 		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&applied)
@@ -139,6 +189,15 @@ func migrate(ctx context.Context, db *sql.DB, dir fs.FS) error {
 		}
 	}
 	return nil
+}
+
+// version is the number a migration's file name starts with.
+func version(entry fs.DirEntry) (int, error) {
+	n, err := strconv.Atoi(strings.SplitN(entry.Name(), "_", 2)[0])
+	if err != nil {
+		return 0, fmt.Errorf("migration %q: bad version prefix", entry.Name())
+	}
+	return n, nil
 }
 
 func apply(ctx context.Context, db *sql.DB, version int, script string) error {
