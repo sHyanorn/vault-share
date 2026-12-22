@@ -179,6 +179,20 @@ jobs:
           docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
           ./webcheck verify -manifest client-manifest.json -cafile root.crt https://localhost:8443
           docker compose down --volumes
+      - name: Write the release's notes, the version's section of CHANGELOG.md and the images
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          DIGESTS: ${{ toJSON(steps.images.outputs) }}
+        run: |
+          awk -v h="## [${TAG#v}]" 'index($0, h) == 1 { f = 1; next } f && /^## / { exit } f' CHANGELOG.md | sed '/[^[:space:]]/,$!d' > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no text for the version ${TAG#v}."; exit 1; }
+          {
+            printf '\n### Images\n\n'
+            for image in vault-share vault-share-caddy; do
+              printf -- "- \`%s/%s:%s@%s\`\n" "$REGISTRY" "$image" "${TAG#v}" \
+                "$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")"
+            done
+          } >> notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-manifest
@@ -193,12 +207,20 @@ jobs:
         with:
           name: compose-image
           path: release/compose.image.yaml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
       - name: List what a run on main would publish
         if: github.ref_type == 'branch' && github.ref != 'refs/heads/main'
         env:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and drafts the release with the manifest, its attestation and compose.image.yaml." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and drafts the release with the manifest, its attestation, compose.image.yaml and the notes below. The digests are this run's; the run on the tag builds its own."
+            echo
+            cat notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
   # The end of a run by hand on main. The token starts a run only when asked to:
   # the tag it makes starts none by itself. When the job runs again after a
   # failed start, its tag is there.
@@ -320,7 +342,6 @@ jobs:
       - name: Attach the manifest, its attestation and compose.image.yaml to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGESTS: ${{ toJSON(needs.build.outputs) }}
         run: |
           # A second start on the tag must not add a second draft, which only this job's token can see.
           made=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .html_url")
@@ -328,14 +349,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest-attestation
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name compose-image
-          {
-            printf '### Images\n\n'
-            for image in vault-share vault-share-caddy; do
-              printf -- "- \`%s/%s:%s@%s\`\n" "$REGISTRY" "$image" "${GITHUB_REF_NAME#v}" \
-                "$(jq -r --arg image "$image" '.[$image]' <<< "$DIGESTS")"
-            done
-          } > notes.md
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name notes
           url=$(gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md \
             client-manifest.json client-manifest.sigstore.json compose.image.yaml)
           echo "Draft to publish: $url" >> "$GITHUB_STEP_SUMMARY"

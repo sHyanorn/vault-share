@@ -6,7 +6,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 A download that the network cuts off goes on where it stopped, several files or a folder go as one zip, and an operator can limit uploads to the accounts invited. The share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working. An upgrade needs no change of settings, but it closes nothing by itself: anyone who reaches the server can upload until you set `VAULT_UPLOADS=accounts`.
 
-This file listed a part of these changes as 1.1.0 of 2026-12-19. That version was never tagged or released, so a build of main from before this section is upgraded like v1.0.1.
+CHANGELOG.md listed a part of these changes as 1.1.0 of 2026-12-19. That version was never tagged or released, so a build of main from before this section is upgraded like v1.0.1.
 
 ### Upgrading from v1.0.1
 
