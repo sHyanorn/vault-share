@@ -22,9 +22,12 @@
 		# HTTP/3 would advertise the internal port; TCP only.
 		protocols h1 h2
 		# vaultd's own limits. Bodies and responses get no fixed deadline here:
-		# vaultd gives each transfer one that grows with the file size.
+		# vaultd cuts a transfer off once a minute passes without 64 KiB (D014).
+		# Caddy drops a silent body after a minute by default, the same moment,
+		# and then answers an empty 502 in place of vaultd's reason.
 		timeouts {
 			read_header 10s
+			read_body_idle 70s
 			idle 2m
 		}
 	}
