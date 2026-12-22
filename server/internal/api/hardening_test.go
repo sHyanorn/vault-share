@@ -472,6 +472,22 @@ func TestStorageBudgetPerClient(t *testing.T) {
 	expect("another client", status, http.StatusCreated)
 }
 
+// A file limit above the 4 GiB a client may reserve a day raises that
+// budget to one file of the limit, which could otherwise never be shared.
+func TestStorageBudgetFitsTheLargestFile(t *testing.T) {
+	const limit = 6 << 30
+	e := newEnvWith(t, func(o *Options) {
+		o.MaxFileBytes = limit
+		o.Limits = nil
+	})
+	if status, body := e.request(http.MethodPost, "/api/v1/files", validCreate(limit), nil, nil); status != http.StatusCreated {
+		t.Fatalf("a file at the limit: %d %s", status, body)
+	}
+	if status, _ := e.request(http.MethodPost, "/api/v1/files", validCreate(limit), nil, nil); status != http.StatusTooManyRequests {
+		t.Errorf("a second one the same day: %d, want 429", status)
+	}
+}
+
 func TestStorageRefundWithARealClock(t *testing.T) {
 	set := newLimiterSet(Budget{PerMinute: 1, Burst: 100}, time.Now)
 	refund, ok := set.take("k", 100)

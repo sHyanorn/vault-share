@@ -399,6 +399,73 @@ func TestNewRedemptionTakesOverTheTransfer(t *testing.T) {
 	}
 }
 
+// closeHook runs hook when the reader of the first content download closes,
+// which is before the request that took the transfer over goes on.
+type closeHook struct {
+	blob.Store
+	once sync.Once
+	hook func()
+}
+
+func (c *closeHook) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
+	rc, err := c.Store.Open(ctx, id, offset)
+	if err == nil {
+		c.once.Do(func() { rc = &hookedReader{ReadCloser: rc, hook: c.hook} })
+	}
+	return rc, err
+}
+
+type hookedReader struct {
+	io.ReadCloser
+	hook func()
+}
+
+func (r *hookedReader) Close() error {
+	r.hook()
+	return r.ReadCloser.Close()
+}
+
+// The token is confirmed while the request that takes a transfer over waits
+// for it to stop. The file has another download left, so its content is
+// still there to be found.
+func TestTakeoverChecksTheTokenAgain(t *testing.T) {
+	blobs := &closeHook{}
+	e := newEnvWith(t, func(o *Options) {
+		blobs.Store = o.Blobs
+		o.Blobs = blobs
+	})
+	slow := httptest.NewUnstartedServer(e.srv.Config.Handler)
+	slow.Listener = smallBuffers{slow.Listener}
+	slow.Start()
+	t.Cleanup(slow.Close)
+	sh := e.shared(resumeSize, 2, 3600)
+	dl, _ := e.token(sh)
+	confirmed := 0
+	blobs.hook = func() { confirmed = e.received(sh.id, dl.Token) }
+
+	// The first transfer's client reads only the headers, so the server's
+	// writes block until the second request ends them.
+	conn, err := net.Dial("tcp", slow.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\n\r\n", sh.id, dl.Token, testHost)
+	if _, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, _ := e.content(sh.id, dl.Token)
+	if confirmed != http.StatusNoContent {
+		t.Fatalf("confirmation during the takeover: %d", confirmed)
+	}
+	if status != http.StatusNotFound {
+		t.Errorf("takeover with a token confirmed meanwhile: %d and %d bytes, want 404", status, len(body))
+	}
+}
+
 // A client that never confirms, as those of 1.1.0 and before, leaves the
 // file until its token expires, and cleanup then removes it (D014).
 func TestUnconfirmedDownloadIsPurgedWhenItsTokenExpires(t *testing.T) {
