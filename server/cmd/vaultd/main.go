@@ -1,4 +1,5 @@
-// Command vaultd serves the vault-share API and, optionally, the built web client.
+// Command vaultd serves the vault-share API and, optionally, the built web
+// client. With a command it lets the operator decide who has an account.
 package main
 
 import (
@@ -27,17 +28,24 @@ import (
 
 const (
 	cleanupInterval = time.Minute
+	databaseFile    = "vault.db"
 	accountKeyFile  = "account.key"
 )
 
 func main() {
-	if err := run(); err != nil {
+	var err error
+	if len(os.Args) > 1 {
+		err = command(context.Background(), os.Args[1:], os.Stdout, os.Stderr)
+	} else {
+		err = serve()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "vaultd:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func serve() error {
 	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
 		return err
@@ -59,7 +67,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("blob store: %w", err)
 	}
-	dbPath := filepath.Join(cfg.DataDir, "vault.db")
+	dbPath := filepath.Join(cfg.DataDir, databaseFile)
 	st, err := openDatabase(ctx, dbPath, blobs)
 	if err != nil {
 		return err

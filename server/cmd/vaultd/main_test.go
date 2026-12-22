@@ -33,9 +33,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// vaultdCommand is vaultd over dir on addr in a process of its own.
-func vaultdCommand(ctx context.Context, dir, addr string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, os.Args[0])
+// vaultdCommand is vaultd over dir on addr in a process of its own, or one of
+// its commands when args name it.
+func vaultdCommand(ctx context.Context, dir, addr string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.Env = append(os.Environ(), "RUN_VAULTD=1", "VAULT_DATA_DIR="+dir, "VAULT_LISTEN_ADDR="+addr, "VAULT_BASE_URL=http://"+addr)
 	return cmd
 }

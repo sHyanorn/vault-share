@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -190,5 +191,34 @@ func TestSetPassword(t *testing.T) {
 	u, _ := s.UserByName(ctx, "alice")
 	if string(u.Salt) != "new-salt" || u.AuthHash != "$argon2id$new" || string(u.SealedKey) != "new-sealed" {
 		t.Errorf("after the change: %+v", u)
+	}
+}
+
+func TestAccountsForTheOperator(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	alice, _ := s.CreateUser(ctx, user("alice"), 10)
+	bob, _ := s.CreateUser(ctx, user("bob"), 10)
+	for _, e := range []AuditEntry{
+		{Event: "login.succeeded", UserID: alice, At: t0.Add(time.Hour)},
+		{Event: "login.succeeded", UserID: alice, At: t0.Add(time.Minute)},
+		{Event: "login.failed", UserID: bob, At: t0.Add(time.Hour)},
+	} {
+		if err := s.RecordAudit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, f := range map[string]func(*File){
+		"live": func(*File) {}, "expired": func(f *File) { f.ExpiresAt = t0 }, "used up": func(f *File) { f.DownloadsLeft = 0 },
+	} {
+		file := sample(id)
+		file.UserID = alice
+		f(&file)
+		mustCreate(t, s, file, false)
+	}
+	got, err := s.Accounts(ctx, "login.succeeded", t0)
+	want := []AccountSummary{{"alice", t0, t0.Add(time.Hour), 1}, {"bob", t0, time.Time{}, 0}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v %v, want %v", got, err, want)
 	}
 }
