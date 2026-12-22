@@ -889,6 +889,25 @@ def check_stalled_upload(t):
     t.ok(r.status == 400 and r.code == "stalled", "an upload that stalls is told so", f"{r.status} {r.code}")
 
 
+def check_accounts_only(t):
+    """For an instance with VAULT_UPLOADS=accounts, where the other checks
+    cannot create files. The browser checks of the page are end-to-end tests."""
+    r, _ = t.create(wait=False)
+    t.ok(r.status == 401 and r.code == "unauthenticated", "a create without a session is refused", f"{r.status} {r.code}")
+    info = t.c.request("GET", SESSION)
+    t.ok((info.json() or {}).get("uploads") == "accounts", "the page is told that uploads need an account", f"{info.body[:120]!r}")
+    r, share = t.create(headers=t.account().headers())
+    if not t.ok(share is not None, "a create with a session is accepted", f"{r.status} {r.code}"):
+        return
+    r, _ = t.create(headers=t.account().headers({"Origin": "https://attacker.example", "Sec-Fetch-Site": "cross-site"}))
+    t.ok(r.status == 403 and r.code == "cross_origin", "a session does not help another site", f"{r.status} {r.code}")
+    r = t.upload(share)
+    t.ok(r.status == 204, "the content goes up with the owner token alone", f"{r.status} {r.code}")
+    grant = t.grant(share)
+    body = t.content(share.id, grant.json()["token"]) if grant.status == 200 else grant
+    t.ok(body.status == 200 and body.body == share.content, "a download needs no account", f"{body.status} {body.code}")
+
+
 CHECKS = [
     ("tls", check_tls), ("redirect", check_redirect), ("headers", check_headers), ("page", check_page),
     ("cache", check_cache), ("cors", check_cors), ("cross-site", check_cross_site), ("methods", check_methods),
@@ -899,6 +918,8 @@ CHECKS = [
     ("host", check_host), ("slow-headers", check_slow_headers),
     ("stalled-upload", check_stalled_upload),
 ]
+# Run only when named.
+EXTRA = [("accounts-only", check_accounts_only)]
 
 
 def main():
@@ -906,7 +927,7 @@ def main():
     parser.add_argument("base_url", help="origin of the instance, e.g. https://localhost")
     parser.add_argument("--cafile", help="CA certificate that signs the instance's TLS certificate")
     parser.add_argument("--http-url", help="plain HTTP origin that should redirect to base_url")
-    parser.add_argument("--only", action="append", choices=[name for name, _ in CHECKS], help="run only these checks")
+    parser.add_argument("--only", action="append", choices=[name for name, _ in CHECKS + EXTRA], help="run only these checks")
     parser.add_argument("--remote", action="store_true",
                         help="confirm that non-local targets are instances you operate. Limits count per client "
                              "address, so behind a proxy the instance does not trust, the rate-limit check spends "
@@ -924,9 +945,7 @@ def main():
 
     t = Tester(Client(args.base_url, args.cafile), Client(args.http_url) if args.http_url else None)
     print(f"vault-share black-box checks against {args.base_url}")
-    for name, check in CHECKS:
-        if args.only and name not in args.only:
-            continue
+    for name, check in [c for c in CHECKS + EXTRA if c[0] in args.only] if args.only else CHECKS:
         t.check = name
         try:
             check(t)

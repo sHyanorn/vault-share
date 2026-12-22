@@ -155,6 +155,18 @@ vaultd keeps 128 MiB of the disk free, since the database needs room for downloa
 
 With S3 storage only the quota applies. S3 has no request that tells its free space, so vaultd neither checks it nor warns at the start.
 
+## Large files in the browser
+
+A higher `VAULT_MAX_FILE_BYTES` asks more of some browsers. Peak memory of the browser process, 512 MiB file against 64 MiB file, in Playwright's builds on Linux:
+
+| Browser | Upload | Download |
+|---|---|---|
+| Chromium | Streams over HTTP/2: no growth | Streams to disk: no growth |
+| Firefox 159 | Holds the encrypted file in browser storage | Holds the decrypted file: 1,324 MiB more |
+| WebKit | Holds the encrypted file in browser storage | Holds what the disk has not taken yet: 608 MiB more on a fast network |
+
+A transfer ends after 3 hours, whatever its size: 5 GB need about 4 Mbit/s throughout.
+
 ## S3 storage
 
 With `VAULT_STORAGE=s3`, ciphertext goes to an S3-compatible bucket instead of the data volume. To try it against a throwaway local gateway:

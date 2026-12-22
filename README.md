@@ -41,7 +41,7 @@ sequenceDiagram
 - **Accounts.** Argon2id turns the account password into a master key in the browser. The browser seals each file's share secret, link key and delete token under a random account key, and only the browser opens them. Sessions use an HttpOnly `__Host-` cookie with SameSite=Strict. Two-factor sign-in with TOTP is optional.
 - **Hardening.** A strict Content Security Policy, HSTS, `no-referrer`, COOP, COEP and CORP. Missing, expired and used-up files and wrong tokens all get the same 404. Each client has its own rate limits, storage quota and daily budget, and failed sign-ins are counted per client, per account and per known browser. Dependencies, CI actions and images are pinned by version or digest, except the browser that Playwright installs in CI.
 
-Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS. Ciphertext lives on local disk or in an S3-compatible bucket. The [specification](docs/SPEC.md) describes the scheme in full.
+Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS. Ciphertext lives on local disk or in an S3-compatible bucket.
 
 ## Run it
 
@@ -51,7 +51,7 @@ cd vault-share
 docker compose up --build
 ```
 
-Open <https://localhost>. Caddy signs the certificate with its own local CA, so the browser warns once; accept it for local use. [.env.example](.env.example) lists every setting, and `VAULT_SIGNUP=closed` turns sign-ups off.
+Open <https://localhost>. Caddy signs the certificate with its own local CA, so the browser warns once; accept it for local use. [.env.example](.env.example) lists every setting.
 
 From v1.2.0, each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
 
@@ -61,15 +61,38 @@ curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/late
 docker compose up -d
 ```
 
-The release workflow attests each image, and [verifying the client](docs/VERIFYING.md#check-an-image) shows how to check one.
+[Verifying the client](docs/VERIFYING.md#check-an-image) shows how to check an image.
 
-To try S3 storage against a throwaway local gateway, in the clone:
+## Put it on a server
+
+You need Docker, a domain whose A record points to the server (AAAA too if it has IPv6), and ports 80 and 443 open. Caddy gets the certificate itself. The bare IP address does not work.
 
 ```bash
-docker compose -f compose.yaml -f compose.s3.yaml up --build
+git clone https://github.com/sHyanorn/vault-share
+cd vault-share
+cat > .env <<'END'
+VAULT_DOMAIN=share.example.com
+VAULT_MAX_FILE_BYTES=5000000000
+VAULT_MAX_TOTAL_BYTES=40000000000
+VAULT_UPLOADS=accounts
+END
+docker compose up --build -d
 ```
 
-A real bucket has three requirements, and vaultd checks two of them at startup; the [operations manual](docs/OPERATIONS.md#s3-storage) lists them, with backups, restores and the changes for deployments built before 10 November 2026.
+Open the page and create an account for each person who may upload. Then close sign-ups:
+
+```bash
+echo VAULT_SIGNUP=closed >> .env
+docker compose up -d
+```
+
+- **Who may upload.** Only those accounts; recipients need none. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk, even with sign-ups closed.
+- **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
+- **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts.
+
+The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a disk that fills up and older deployments.
+
+## Develop
 
 Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
 
@@ -79,7 +102,7 @@ Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
 cd web && npm ci && npm test && npm run dev
 ```
 
-Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards. Running vaultd outside Docker needs `VAULT_BASE_URL` set to the address you open.
+Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards.
 
 With the stack running, these commands in `web/` install Chromium for Playwright (once) and run the end-to-end tests against `https://localhost`, or the address in `E2E_BASE_URL`. They leave out the damaged-download and streamed-download tests, which each need a fresh vaultd and run in CI's browsers job:
 
@@ -99,8 +122,8 @@ The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run t
 - **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.
-- **Unconfirmed downloads.** The page confirms a download once the whole file has decrypted. A download never confirmed, because the page closed first or the client was not the web page, keeps the file and its token until 3 hours 5 minutes after the token was issued, even when it took the link's last download. Until then the token can fetch the ciphertext again, and a transfer it starts can run for 3 hours more.
-- **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2; other browsers hold it in browser storage until the upload is complete. Downloads go to disk as they are decrypted, except in Firefox, which collects the decrypted file in memory until the download is complete: in Playwright's Firefox 159 on Linux the browser process's peak memory grew by 1,324 MiB from a 64 MiB download to a 512 MiB one. In Safari and other WebKit browsers memory stays flat only while the network is slower than the disk: on a fast network WebKit holds what it has not yet written, which in a local test grew by 608 MiB from a 64 MiB download to a 512 MiB one, against 1,828 MiB when the whole file was collected first.
+- **Unconfirmed downloads.** The page confirms a download once the whole file has decrypted. A download never confirmed, because the page closed first or the client was not the web page, keeps the file and its token until 3 hours 5 minutes after the token was issued, even when it took the link's last download. Until then the browser that began it can start it over from the link, also when someone else uses that browser, and a transfer started then can run for 3 hours more.
+- **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2; other browsers hold it in browser storage until the upload is complete. Downloads go to disk as they are decrypted, except in Firefox, which collects the decrypted file in memory until the download is complete. In Safari and other WebKit browsers memory stays flat only while the network is slower than the disk: on a fast network WebKit holds what it has not yet written. The [operations manual](docs/OPERATIONS.md#large-files-in-the-browser) has measurements.
 - **A failed download can leave part of the file.** Outside Firefox a download goes to disk as it is decrypted. When it fails or is cancelled, Chromium deletes what it wrote, while WebKit browsers keep the part decrypted before the failure, and WebKitGTK keeps it under the file's own name, replacing any earlier file of that name. The page then says that part of the file may remain and asks to delete it.
 - **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts. Nothing is backed up automatically.
 - **CI's browser is not pinned.** Its build follows the pinned Playwright release, and its system packages come from the runner.
