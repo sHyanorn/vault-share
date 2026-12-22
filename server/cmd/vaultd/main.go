@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -50,15 +51,16 @@ func run() error {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("data dir: %w", err)
 	}
+	// First, so that a second vaultd started by mistake over the same directory
+	// and address fails here. Connections wait until the server takes them.
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.ListenAddr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
 	blobs, err := openBlobs(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("blob store: %w", err)
-	}
-	// No upload runs yet, so every partial one was left by a vaultd that
-	// stopped. It would count as room for new uploads (blob.Disk.Room). Files
-	// dated after now, by a clock set back since, go too.
-	if err := blobs.Sweep(ctx, time.Now().AddDate(100, 0, 0)); err != nil {
-		return fmt.Errorf("drop partial uploads: %w", err)
 	}
 	dbPath := filepath.Join(cfg.DataDir, "vault.db")
 	st, err := openDatabase(ctx, dbPath, blobs)
@@ -72,9 +74,6 @@ func run() error {
 		storage = append(storage, "bucket", cfg.S3.Bucket, "endpoint", cfg.S3.Endpoint, "region", cfg.S3.Region)
 	}
 	logger.Info("storage", storage...)
-	if err := warnQuotaBeyondDisk(ctx, logger, blobs, st, cfg.MaxTotalBytes); err != nil {
-		return fmt.Errorf("free space: %w", err)
-	}
 	auditor, err := audit.New(cfg.DataDir, st, logger, time.Now)
 	if err != nil {
 		return fmt.Errorf("audit key: %w", err)
@@ -115,8 +114,18 @@ func run() error {
 		return err
 	}
 
+	// Nothing can refuse the start any more, and no upload runs yet: every
+	// partial one was left by a vaultd that stopped. It would count as room
+	// for new uploads (blob.Disk.Room). Files dated after now, by a clock set
+	// back since, go too.
+	if err := blobs.Sweep(ctx, time.Now().AddDate(100, 0, 0)); err != nil {
+		return fmt.Errorf("drop partial uploads: %w", err)
+	}
+	if err := warnQuotaBeyondDisk(ctx, logger, blobs, st, cfg.MaxTotalBytes); err != nil {
+		return fmt.Errorf("free space: %w", err)
+	}
+
 	srv := &http.Server{
-		Addr:    cfg.ListenAddr,
 		Handler: handler,
 		// Streaming handlers extend these per request through
 		// http.ResponseController; every other request must finish quickly.
@@ -131,7 +140,7 @@ func run() error {
 	errc := make(chan error, 1)
 	go func() {
 		logger.Info("listening", "addr", cfg.ListenAddr)
-		errc <- srv.ListenAndServe()
+		errc <- srv.Serve(listener)
 	}()
 
 	select {
