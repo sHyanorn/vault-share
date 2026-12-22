@@ -9,7 +9,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Web client
 
-- The link of an invitation opens a page that makes the account, or says that the invitation is used up, expired or unknown to the server (98a72ac; D049).
+- The link of an invitation opens a page that makes the account, or says that the invitation is used up, expired or unknown to the server (16f393a; D049).
 - A tab closed halfway no longer loses a one-download link. The browser keeps the download token and the encrypted metadata until the file has arrived or the token expires, 3 hours and 5 minutes at most, so the same browser opens the link again, says "Download not finished" and downloads from the start. The key is never stored, and any other browser gets a 404 as before. The browser asks before a tab with an upload or a download under way is closed (3b095d1; D045).
 - A folder, dropped or chosen with "Choose a folder", goes up as one zip named after it, with the paths inside it kept and empty folders left out. The page shows how many files it took: the browser skips symbolic links, and unreadable folders in a chosen folder. A file dated before 1980 is dated to 1 January 1980 in a zip (c15a230, 71ca779; D041).
 - The upload page shows the server's file limit and refuses a larger file when it is chosen. It used to refuse it after "Create link", without the limit (05f7b9f, 7538217; D044).
@@ -28,8 +28,8 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Server
 
-- An invitation makes one account, once, also while sign-ups are closed. Each has a sign-up budget of its own in place of its address's (ed59329; D049).
-- An account's end takes every file it made where uploads need an account. One that could not be saved to My files used to stay until it expired. An upload that is still running is refused at its end (f6e250b; D049).
+- An invitation makes one account, once, also while sign-ups are closed. Each has a sign-up budget of its own in place of its address's (87a1ec2; D049).
+- An account's end takes every file it made where uploads need an account. One that could not be saved to My files used to stay until it expired. An upload that is still running is refused at its end (28c403d; D049).
 - An upload that did not arrive whole no longer costs its whole size of the daily budget. Deleting its record gives back the bytes that never came, less for each minute since the create and nothing after an hour. A second upload to the same record is charged for what the first one brought (0bb270e; D021).
 - A create the disk cannot hold answers 503 `capacity` at once, where the upload failed at its end with a 500. Uploads leave 144 MiB of the disk free, 16 more than the health check asks for, so they no longer stop the database, the downloads or the health check. What an upload had written when vaultd stopped is deleted at the next start (0b2d9b8, 05f7b9f, 42fd21a, c3b2646, 7d97c54, 4f2312b; D046, D044).
 - A second vaultd over the same data directory refuses to start. Before, both ran, and each could delete what the other was receiving. On a filesystem without locks vaultd logs a warning and starts (80c9ac9; D048).
@@ -42,10 +42,10 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Operators
 
-- `vaultd invite` prints a link that makes one account, `vaultd accounts` lists the accounts and the open invitations, and `vaultd remove` ends an account with its files or takes an invitation back. Any other argument is an error, where vaultd used to ignore it (ab6bf90, 5130ea1, d1032b2; D049).
-- A link whose # arrived as `%23` no longer leaves its key in Caddy's error log while vaultd is down. A Caddyfile of your own, or a log with an output of its own, needs the filter of `log default` (ab30545; F75).
-- docs/OPERATIONS.md says what an account's files leave behind for a while after `vaultd remove`, and what a return to an older version means (d505633).
-- The README's steps and `.env.example` start with sign-ups closed and an invitation for the operator (9d14e3c; D049).
+- `vaultd invite` prints a link that makes one account, `vaultd accounts` lists the accounts and the open invitations, and `vaultd remove` ends an account with its files or takes an invitation back. Any other argument is an error, where vaultd used to ignore it (02fa02e, 75f76a1, 7ef0007; D049).
+- A link whose # arrived as `%23` no longer leaves its key in Caddy's error log while vaultd is down. A Caddyfile of your own, or a log with an output of its own, needs the filter of `log default` (ff9cc3b; F75).
+- docs/OPERATIONS.md says what an account's files leave behind for a while after `vaultd remove`, and what a return to an older version means (eebefb5).
+- The README's steps and `.env.example` start with sign-ups closed and an invitation for the operator (c9cac5b; D049).
 - The README has a section on putting vault-share on a server, from the domain to an upgrade, and CI runs its commands (daeae0c).
 - `VAULT_UPLOADS=accounts` lets only signed-in users upload; downloads still need no account. The default, `open`, changes nothing. Together with `VAULT_SIGNUP=closed` it keeps strangers from filling the disk (f70f2b3; D047).
 - vaultd logs a warning at the start when the quota is larger than the disk can hold, and names the limit when it refuses an upload: the quota with its use, or the disk with its room. docs/OPERATIONS.md explains each message. With S3 only the quota is checked (0b2d9b8; D046).
