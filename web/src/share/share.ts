@@ -64,6 +64,8 @@ export interface NewShare {
 export interface Progress {
   phase: 'encrypting' | 'uploading' | 'decrypting' | 'waiting'
   fraction: number
+  /** What a waiting download waits for. */
+  waitsFor?: api.WaitsFor
 }
 
 /** A chosen file was moved, changed or deleted since, or is a folder. */
@@ -237,14 +239,20 @@ export async function downloadShare(
   try {
     await transfer(info, sink, onProgress, onGranted, release !== null)
   } catch (error) {
-    // decryptStream throws a plain Error; the network fails with an ApiError
-    // or a TypeError and the sink with a DOMException.
-    const damaged = error instanceof Error && error.constructor === Error
-    if (release && (damaged || refused(error))) forgetDownload(info.id)
+    if (release && (isDamage(error) || refused(error))) forgetDownload(info.id)
     throw error
   } finally {
     release?.()
   }
+}
+
+/**
+ * Whether the file failed its check. decryptStream throws a plain Error; the
+ * network fails with an ApiError or a TypeError and the sink with a
+ * DOMException.
+ */
+export function isDamage(error: unknown): boolean {
+  return error instanceof Error && error.constructor === Error
 }
 
 /** Whether the server no longer takes the token, or has no such file. */
@@ -259,12 +267,17 @@ async function transfer(
   onGranted: (downloadsLeft: number) => void,
   keep: boolean,
 ): Promise<void> {
-  let phase: Progress['phase'] = 'decrypting'
+  let waiting: api.WaitsFor | null = null
   let arrived = 0
-  const report = () => onProgress({ phase, fraction: arrived })
+  const report = () =>
+    onProgress(
+      waiting
+        ? { phase: 'waiting', fraction: arrived, waitsFor: waiting }
+        : { phase: 'decrypting', fraction: arrived },
+    )
   const open = (token: string) =>
-    api.downloadContent(info.id, token, (waiting) => {
-      phase = waiting ? 'waiting' : 'decrypting'
+    api.downloadContent(info.id, token, (waitsFor) => {
+      waiting = waitsFor
       if (waiting) report()
     })
   let body: ReadableStream<Uint8Array> | null = null

@@ -23,6 +23,7 @@ import {
   type Download,
   type Locator,
   type Page,
+  type Route,
 } from '@playwright/test'
 
 // A headless browser cannot answer the save dialog, so downloads take the
@@ -462,6 +463,140 @@ test('a failed upload deletes its record before the next try', async ({
     `PUT ${second}`,
   ])
   await deleteShared(page)
+})
+
+// Only a request that gets no answer means a server out of reach.
+test('a recipient is told a refusal, an error and a dead server apart', async ({
+  page,
+  context,
+}) => {
+  const content = randomBytes(1000)
+  const { link } = await share(page, 'causes.bin', content)
+  const visit = await context.newPage()
+  type Answer = Parameters<Route['fulfill']>[0]
+  const tooMany: Answer = {
+    status: 429,
+    headers: { 'Retry-After': '40' },
+    json: { error: { code: 'rate_limited' } },
+  }
+  // What Caddy answers while vaultd is down.
+  const badGateway: Answer = { status: 502 }
+  let answer: Answer | null = null
+  const answering = (route: Route) =>
+    answer ? route.fulfill(answer) : route.abort('connectionrefused')
+
+  await visit.route('**/meta', answering)
+  await visit.goto(link)
+  await expect(visit.getByText('The server could not be reached')).toBeVisible()
+  const again = visit.getByRole('button', { name: 'Try again' })
+  answer = badGateway
+  await again.click()
+  await expect(
+    visit.getByText('The server answered with an error'),
+  ).toBeVisible()
+  await expect(visit.getByText('Try again later.')).toBeVisible()
+  answer = tooMany
+  await again.click()
+  await expect(
+    visit.getByText('Too many requests from your network'),
+  ).toBeVisible()
+  await expect(visit.getByText('Try again in 40 seconds.')).toBeVisible()
+  await visit.unroute('**/meta', answering)
+  await again.click()
+
+  await visit.route('**/download', answering)
+  await visit.getByRole('button', { name: 'Download' }).click()
+  await expect(
+    visit.getByText(
+      'Too many requests from your network. Try again in 40 seconds.',
+    ),
+  ).toBeVisible()
+  answer = badGateway
+  await again.click()
+  await expect(
+    visit.getByText('The server answered with an error. Try again later.'),
+  ).toBeVisible()
+  await visit.unroute('**/download', answering)
+
+  // None of it took the one download.
+  const confirmed = confirmation(visit)
+  const [file] = await Promise.all([
+    visit.waitForEvent('download'),
+    again.click(),
+  ])
+  expect((await readFile(await file.path())).equals(content)).toBe(true)
+  expect((await confirmed).status()).toBe(204)
+})
+
+// The server's own refusal: requests of the same client spend its budget
+// until the page has met it.
+test('a recipient over the request budget is told how long to wait', async ({
+  page,
+}) => {
+  const id = randomBytes(16).toString('base64url')
+  let met = false
+  const spend = (async () => {
+    while (!met)
+      await Promise.all(
+        Array.from({ length: 20 }, () =>
+          page.request.get(`/api/v1/files/${id}/meta`),
+        ),
+      )
+  })()
+  // Until the budget is spent, the link of no file is just gone.
+  await expect(async () => {
+    await page.goto(`/f/${id}#${randomBytes(16).toString('base64url')}`)
+    await expect(
+      page.getByText('Too many requests from your network'),
+    ).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 30_000 })
+  await expect(page.getByText('Try again in 1 second.')).toBeVisible()
+  met = true
+  await spend
+  // Two requests come back each second; the next tests need some.
+  await page.waitForTimeout(12_000)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText(gone)).toBeVisible()
+})
+
+// The browser itself refuses to write past the space it has: a file in its
+// private file system, opened as the save dialog would open one, with less
+// room than the download needs.
+test('a file that does not fit on the device says so', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const content = randomBytes(3 << 20)
+  const { link } = await share(page, 'large.bin', content)
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await visit.evaluate(async () => {
+    const { storage } = navigator as unknown as {
+      storage: { getDirectory(): Promise<{ getFileHandle: Function }> }
+    }
+    const root = await storage.getDirectory()
+    const file = await root.getFileHandle('large.bin', { create: true })
+    Object.assign(globalThis, { showSaveFilePicker: async () => file })
+  })
+  const cdp = await context.newCDPSession(visit)
+  const room = (quotaSize?: number) =>
+    cdp.send('Storage.overrideQuotaForOrigin', {
+      origin: new URL(baseURL!).origin,
+      quotaSize,
+    })
+  await room(1 << 20)
+  await visit.getByRole('button', { name: 'Download' }).click()
+  await expect(
+    visit.getByText(
+      'There is not enough space on this device to save the file. The download was discarded.',
+    ),
+  ).toBeVisible()
+
+  // With room again, the same download starts over (D045).
+  await room()
+  await visit.getByRole('button', { name: 'Try again' }).click()
+  await expect(visit.getByText('Saved to your device.')).toBeVisible()
 })
 
 /** Starts the download and waits until a part of it has arrived. */
@@ -1053,6 +1188,10 @@ async function openDamaged(
   await firstLoad(page, link)
 }
 
+/** What the browser's own download ended for: it does not say which (D015). */
+const cancelledOrFull =
+  'The download was cancelled, or there is not enough space on this device to save the file.'
+
 /** What follows the cause of a failed streamed download (D015). */
 const kept =
   'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
@@ -1345,7 +1484,7 @@ test('a streamed download cancelled in the browser stops the page', async ({
     if (frame === visit.mainFrame()) reloaded ||= frame.url()
   })
   await download.cancel()
-  const cancelled = visit.getByText(`The download was cancelled. ${kept}`)
+  const cancelled = visit.getByText(`${cancelledOrFull} ${kept}`)
   const stopped = visit.getByText(`The connection was interrupted. ${kept}`)
   await expect
     .poll(
@@ -1392,7 +1531,7 @@ test('a streamed download cancelled once its progress stops says so', async ({
   )
   await visit.waitForTimeout(1_000)
   await download.cancel()
-  await expectDiscarded(visit, `The download was cancelled. ${kept}`)
+  await expectDiscarded(visit, `${cancelledOrFull} ${kept}`)
   expect(await download.failure()).not.toBeNull()
 })
 

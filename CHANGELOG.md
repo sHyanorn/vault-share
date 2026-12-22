@@ -14,6 +14,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 - The upload page shows the server's file limit and refuses a larger file when it is chosen. It used to refuse it after "Create link", without the limit (2cd8ea0, 37b6ba3; D044).
 - A file that was moved, changed or deleted after it was chosen says that it could not be read, where the page blamed the connection. "Too many uploads" says how long to wait, and "The service is full" says what may help (37b6ba3; D044).
 - A download whose connection dropped says "Waiting for the connection" and that it goes on by itself, where it stood at its percentage. After a minute without a byte it asks the server again, also when the network reported no error (37b6ba3; D044).
+- A recipient is told a full disk, too many requests with the wait, and an error of the server apart, where the page blamed the connection or the decryption. A download the browser saves by itself names a cancel and a full disk together, since the browser does not say which it was (D044).
 - A failed upload deletes its record at once, and again before the next try (14ded97; D021).
 - With sign-ups closed the sign-in page no longer offers an account, and the sign-up address says that the server is not taking new accounts (D047).
 - Where uploads need an account, the upload page asks a visitor to sign in, and a session that ends after a file was chosen keeps the choice (dbbce3b; D047).
