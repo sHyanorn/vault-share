@@ -96,21 +96,22 @@ func insertUser(ctx context.Context, tx *sql.Tx, u User, max int) (int64, error)
 type AccountSummary struct {
 	Username  string
 	CreatedAt time.Time
-	// SignedIn is the last sign-in the audit log holds, or zero.
+	// SignedIn is the last sign-in the audit log holds, a sign-up included, or
+	// zero.
 	SignedIn time.Time
 	// Files counts those that can still be downloaded or are on their way.
 	Files int
 }
 
-// Accounts lists the accounts, oldest first. signIn is the audit event of a
-// sign-in.
-func (s *Store) Accounts(ctx context.Context, signIn string, now time.Time) ([]AccountSummary, error) {
+// Accounts lists the accounts, oldest first. signUp and signIn are the audit
+// events that start a session.
+func (s *Store) Accounts(ctx context.Context, signUp, signIn string, now time.Time) ([]AccountSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.username, u.created_at, l.at,
 			(SELECT COUNT(*) FROM files f WHERE f.user_id = u.id AND f.expires_at > ? AND f.downloads_left > 0)
 		FROM users u LEFT JOIN (
-			SELECT user_id, MAX(created_at) AS at FROM audit_log WHERE event = ? GROUP BY user_id) l ON l.user_id = u.id
-		ORDER BY u.id`, now.Unix(), signIn)
+			SELECT user_id, MAX(created_at) AS at FROM audit_log WHERE event IN (?, ?) GROUP BY user_id) l ON l.user_id = u.id
+		ORDER BY u.id`, now.Unix(), signUp, signIn)
 	if err != nil {
 		return nil, err
 	}

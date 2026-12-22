@@ -199,10 +199,14 @@ func TestAccountsForTheOperator(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := s.CreateUser(ctx, user("alice"), 10)
 	bob, _ := s.CreateUser(ctx, user("bob"), 10)
+	carol, _ := s.CreateUser(ctx, user("carol"), 10)
 	for _, e := range []AuditEntry{
 		{Event: "login.succeeded", UserID: alice, At: t0.Add(time.Hour)},
 		{Event: "login.succeeded", UserID: alice, At: t0.Add(time.Minute)},
+		{Event: "account.created", UserID: alice, At: t0},
+		{Event: "account.created", UserID: bob, At: t0},
 		{Event: "login.failed", UserID: bob, At: t0.Add(time.Hour)},
+		{Event: "login.failed", UserID: carol, At: t0},
 	} {
 		if err := s.RecordAudit(ctx, e); err != nil {
 			t.Fatal(err)
@@ -216,8 +220,10 @@ func TestAccountsForTheOperator(t *testing.T) {
 		f(&file)
 		mustCreate(t, s, file, false)
 	}
-	got, err := s.Accounts(ctx, "login.succeeded", t0)
-	want := []AccountSummary{{"alice", t0, t0.Add(time.Hour), 1}, {"bob", t0, time.Time{}, 0}}
+	got, err := s.Accounts(ctx, "account.created", "login.succeeded", t0)
+	// Bob has not signed in since he signed up, and the log no longer goes
+	// back to Carol's last sign-in.
+	want := []AccountSummary{{"alice", t0, t0.Add(time.Hour), 1}, {"bob", t0, t0, 0}, {"carol", t0, time.Time{}, 0}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v %v, want %v", got, err, want)
 	}
