@@ -154,4 +154,6 @@ A deployment built before 10 November 2026 (commit `96159bb` or earlier) meets t
 
 ## Releases
 
+Run by hand on GitHub's Actions page on main, the release workflow makes the tag of CHANGELOG.md's newest section and starts itself on the tag. That run pushes the images and leaves a draft release, which you publish by hand; a tag pushed from a clone does the same (D043). If the run on the tag fails, re-run its failed jobs: they keep the images it built, where a new run builds others, which stop at the images already on GHCR. If it pushed no image, a new run started by hand on the tag also works. Run by hand on a branch other than main, the workflow builds and checks the same and publishes nothing.
+
 The first tag that publishes images creates the GHCR packages `vault-share` and `vault-share-caddy` as private; make both public in their package settings before publishing its draft release.
