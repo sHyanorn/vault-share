@@ -25,6 +25,7 @@
 		# vaultd cuts a transfer off once a minute passes without 64 KiB (D014).
 		# Caddy drops a silent body after a minute by default, the same moment,
 		# and then answers an empty 502 in place of vaultd's reason.
+		# 70 seconds must stay above vaultd's 60, so that vaultd answers first.
 		timeouts {
 			read_header 10s
 			read_body_idle 70s
