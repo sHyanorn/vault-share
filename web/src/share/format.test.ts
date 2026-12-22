@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatExpiry, safeFileName } from './format.ts'
+import {
+  formatBytes,
+  formatExpiry,
+  formatWait,
+  safeFileName,
+} from './format.ts'
 
 describe('safeFileName', () => {
   it('removes control characters and path separators', () => {
@@ -59,5 +64,17 @@ describe('formatExpiry', () => {
     expect(formatExpiry(new Date('2026-11-06T23:00:00Z'), now)).toBe('11 hours')
     expect(formatExpiry(new Date('2026-11-07T11:30:00Z'), now)).toBe('1 day')
     expect(formatExpiry(new Date('2026-11-13T12:00:00Z'), now)).toBe('7 days')
+  })
+})
+
+describe('formatWait', () => {
+  it('rounds up, so the wait named is long enough', () => {
+    expect(formatWait(1)).toBe('1 second')
+    expect(formatWait(6)).toBe('6 seconds')
+    expect(formatWait(60)).toBe('1 minute')
+    expect(formatWait(61)).toBe('2 minutes')
+    expect(formatWait(3600)).toBe('1 hour')
+    expect(formatWait(3601)).toBe('2 hours')
+    expect(formatWait(20_000)).toBe('6 hours')
   })
 })

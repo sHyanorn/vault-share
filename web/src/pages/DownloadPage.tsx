@@ -235,7 +235,19 @@ export default function DownloadPage() {
       return (
         <section key="downloading" className="card stack">
           <FileHero info={phase.info} />
-          <Progress label="Decrypting" fraction={phase.progress.fraction} />
+          <Progress
+            label={
+              phase.progress.phase === 'waiting'
+                ? 'Waiting for the connection'
+                : 'Decrypting'
+            }
+            fraction={phase.progress.fraction}
+          />
+          {phase.progress.phase === 'waiting' && (
+            <p className="fine" role="status">
+              The download goes on by itself.
+            </p>
+          )}
         </section>
       )
     case 'done':

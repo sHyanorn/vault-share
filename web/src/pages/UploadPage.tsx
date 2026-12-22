@@ -8,7 +8,12 @@ import {
 } from 'react'
 import { keepShare } from '../account/files.ts'
 import { useAccount } from '../account/session.ts'
-import { MIN_PASSWORD_LENGTH, passwordTooShort } from '../crypto/index.ts'
+import {
+  MIN_PASSWORD_LENGTH,
+  encryptedSize,
+  passwordTooShort,
+} from '../crypto/index.ts'
+import { serverInfo } from '../share/api.ts'
 import { formatBytes, formatExpiry } from '../share/format.ts'
 import {
   deleteShare,
@@ -40,7 +45,10 @@ const expiryOptions: { value: ExpiresIn; label: string }[] = [
 
 export default function UploadPage() {
   const [upload, setUpload] = useState<Upload | null>(null)
-  const [tooMany, setTooMany] = useState(false)
+  /** The server's limit in bytes, unknown until it answers. */
+  const [limit, setLimit] = useState<number | null>(null)
+  /** Why the files last chosen cannot be shared. */
+  const [refusal, setRefusal] = useState<string | null>(null)
   const [expiresIn, setExpiresIn] = useState<ExpiresIn>(86400)
   const [maxDownloads, setMaxDownloads] = useState(1)
   const [password, setPassword] = useState<string | null>(null)
@@ -49,10 +57,29 @@ export default function UploadPage() {
   // An opened field left empty means no password.
   const shortPassword = Boolean(password) && passwordTooShort(password!)
 
+  useEffect(() => {
+    // Without an answer the server still refuses a file over its limit.
+    serverInfo().then(
+      (info) => setLimit(info.maxFileBytes),
+      () => {},
+    )
+  }, [])
+
   /** Several files go up as one zip, shown here by its name and size. */
   function choose(files: File[]) {
-    setTooMany(files.length > MAX_FILES)
-    if (files.length <= MAX_FILES) setUpload(packFiles(files))
+    if (files.length > MAX_FILES) {
+      setRefusal(`Choose at most ${MAX_FILES.toLocaleString('en-US')} files.`)
+      return
+    }
+    const chosen = packFiles(files)
+    if (limit !== null && encryptedSize(chosen.size) > limit) {
+      setRefusal(
+        `Too large: ${formatBytes(chosen.size)}. This server takes up to ${formatBytes(limit)}.`,
+      )
+      return
+    }
+    setRefusal(null)
+    setUpload(chosen)
   }
 
   async function start() {
@@ -148,11 +175,19 @@ export default function UploadPage() {
           {upload ? (
             <FileRow file={upload} onChange={() => setUpload(null)} />
           ) : (
-            <DropZone onFiles={choose} />
+            <DropZone
+              limit={limit}
+              onFiles={choose}
+              onFolder={() =>
+                setRefusal(
+                  'Folders cannot be shared. Choose the files in the folder.',
+                )
+              }
+            />
           )}
-          {tooMany && (
+          {refusal && (
             <p className="fine" role="alert">
-              Choose at most {MAX_FILES.toLocaleString('en-US')} files.
+              {refusal}
             </p>
           )}
           <div className="options">
@@ -204,12 +239,24 @@ export default function UploadPage() {
   }
 }
 
-function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
+interface DropZoneProps {
+  limit: number | null
+  onFiles: (files: File[]) => void
+  onFolder: () => void
+}
+
+function DropZone({ limit, onFiles, onFolder }: DropZoneProps) {
   const [active, setActive] = useState(false)
 
   function drop(event: DragEvent) {
     event.preventDefault()
     setActive(false)
+    // A folder is listed among the files, but reading it fails.
+    const items = Array.from(event.dataTransfer.items)
+    if (items.some((item) => item.webkitGetAsEntry()?.isDirectory)) {
+      onFolder()
+      return
+    }
     const dropped = Array.from(event.dataTransfer.files)
     if (dropped.length > 0) onFiles(dropped)
   }
@@ -232,7 +279,10 @@ function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
       <input type="file" multiple onChange={pick} />
       <UploadIcon />
       <strong>Choose files</strong>
-      <span>or drop them here</span>
+      <span>
+        or drop them here
+        {limit !== null && `, up to ${formatBytes(limit)}`}
+      </span>
     </label>
   )
 }

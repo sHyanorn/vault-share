@@ -208,6 +208,106 @@ test('a one-download link cut after its first record resumes, and goes once conf
   await expect(recipient.getByText(gone)).toBeVisible()
 })
 
+// Every try to go on fails until the connection is back.
+test('a download whose connection dropped says that it waits', async ({
+  page,
+  context,
+}) => {
+  const content = randomBytes(1 << 20)
+  const { link } = await share(page, 'waits.bin', content)
+  const recipient = await context.newPage()
+  await recipient.goto(link)
+  await cutContent(recipient, 65_536)
+  let down = true
+  await recipient.route('**/content?*', (route) =>
+    down && route.request().headers()['range']
+      ? route.abort('internetdisconnected')
+      : route.fallback(),
+  )
+  const saved = download(recipient)
+  await expect(recipient.getByText('Waiting for the connection')).toBeVisible()
+  await expect(
+    recipient.getByText('The download goes on by itself.'),
+  ).toBeVisible()
+  down = false
+  expect((await saved).equals(content)).toBe(true)
+})
+
+test('a file over the limit is refused when it is chosen', async ({ page }) => {
+  await page.route('**/api/v1/session', (route) =>
+    route.fulfill({
+      status: 401,
+      json: { error: { code: 'unauthenticated' }, max_file_bytes: 1_000_000 },
+    }),
+  )
+  await page.goto('/')
+  await expect(page.getByText('up to 1.00 MB')).toBeVisible()
+  await page.setInputFiles('input[type=file]', {
+    name: 'film.mp4',
+    mimeType: 'video/mp4',
+    buffer: Buffer.alloc(1_500_000),
+  })
+  await expect(
+    page.getByText('Too large: 1.50 MB. This server takes up to 1.00 MB.'),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create link' })).toBeDisabled()
+  await page.setInputFiles('input[type=file]', {
+    name: 'photo.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.alloc(900_000),
+  })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Create link' })).toBeEnabled()
+})
+
+test('a dropped folder is refused with its reason', async ({ page }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-folder-'))
+  try {
+    await writeFile(join(dir, 'photo.jpg'), 'x')
+    await page.goto('/')
+    const box = (await page.locator('.drop').boundingBox())!
+    const cdp = await page.context().newCDPSession(page)
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+      await cdp.send('Input.dispatchDragEvent', {
+        type,
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+        data: { items: [], files: [dir], dragOperationsMask: 1 },
+      })
+    await expect(
+      page.getByText(
+        'Folders cannot be shared. Choose the files in the folder.',
+      ),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Create link' }),
+    ).toBeDisabled()
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})
+
+test('a file deleted after it was chosen says it could not be read', async ({
+  page,
+}) => {
+  const dir = await mkdtemp(join(tmpdir(), 'vault-share-gone-'))
+  try {
+    const path = join(dir, 'gone.bin')
+    await writeFile(path, randomBytes(1000))
+    await page.goto('/')
+    await page.setInputFiles('input[type=file]', path)
+    await rm(path)
+    await page.getByRole('button', { name: 'Create link' }).click()
+    await expect(
+      page.getByText(
+        'The file could not be read. It may have been moved, changed or deleted. Nothing was shared.',
+      ),
+    ).toBeVisible()
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})
+
 async function writeRandomFile(path: string, mib: number) {
   const file = await open(path, 'w')
   for (let i = 0; i < mib; i++) await file.write(randomBytes(1 << 20))

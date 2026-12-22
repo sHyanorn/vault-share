@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   decryptMetadata,
   decryptStream,
@@ -17,7 +17,13 @@ import { ApiError } from '../http.ts'
 import * as api from './api.ts'
 import { parseLocation } from './link.ts'
 import type { Sink } from './save.ts'
-import { downloadShare, openShare, uploadFile, type Progress } from './share.ts'
+import {
+  UnreadableFileError,
+  downloadShare,
+  openShare,
+  uploadFile,
+  type Progress,
+} from './share.ts'
 
 vi.mock('./api.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api.ts')>()),
@@ -173,6 +179,56 @@ describe('uploadFile where fetch streams a request body', () => {
   })
 })
 
+// A dropped folder, or a file moved or deleted since it was chosen.
+describe('uploadFile with a file that cannot be read', () => {
+  const unreadable = {
+    name: 'photos',
+    type: '',
+    size: 4096,
+    stream: () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new DOMException('gone', 'NotFoundError'))
+        },
+      }),
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.createFile).mockResolvedValue({
+      id: 'AAAAAAAAAAAAAAAAAAAAAA',
+      owner_token: 'owner',
+      upload_url: '/x',
+      expires_at: 1_800_000_000,
+    })
+  })
+
+  const upload = () =>
+    uploadFile(unreadable, { expiresIn: 3600, maxDownloads: 1 }, () => {})
+
+  it('says so when fetch streams it, and sends nothing else', async () => {
+    const { streamContent } =
+      await vi.importActual<typeof import('./api.ts')>('./api.ts')
+    vi.mocked(api.canStreamUploads).mockReturnValueOnce(true)
+    vi.mocked(api.streamContent).mockImplementationOnce(streamContent)
+    // Like a browser's fetch, which fails when the body does.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        await collect(init.body as ReadableStream<Uint8Array>).catch(() => {
+          throw new TypeError('Failed to fetch')
+        })
+      }),
+    )
+    await expect(upload()).rejects.toBeInstanceOf(UnreadableFileError)
+    expect(api.uploadContent).not.toHaveBeenCalled()
+  })
+
+  it('says so when a Blob is made of it', async () => {
+    await expect(upload()).rejects.toBeInstanceOf(UnreadableFileError)
+    expect(api.uploadContent).not.toHaveBeenCalled()
+  })
+})
+
 async function sharedFile() {
   const secret = randomBytes(16)
   const keys = await deriveKeys(secret)
@@ -246,6 +302,41 @@ describe('downloadShare', () => {
     expect(signature).toBe(
       toBase64Url(await signChallenge(keys.authKey, challenge)),
     )
+  })
+
+  it('reports a wait until the next bytes arrive', async () => {
+    const { secret, ciphertext } = await sharedFile()
+    vi.mocked(api.requestDownload).mockResolvedValue({
+      token: 'tok',
+      downloads_left: 0,
+    })
+    // The connection drops while the first bytes wait for the sink.
+    vi.mocked(api.downloadContent).mockImplementation(
+      async (_id, _token, onWaiting) => {
+        const chunks = [ciphertext.slice(0, 20), ciphertext.slice(20)]
+        return new ReadableStream({
+          async pull(controller) {
+            if (chunks.length === 1) {
+              onWaiting?.(true)
+              await new Promise((resolve) => setTimeout(resolve, 20))
+              onWaiting?.(false)
+            }
+            const chunk = chunks.shift()
+            if (chunk) controller.enqueue(chunk)
+            else controller.close()
+          },
+        })
+      },
+    )
+    const info = await openShare('AAAAAAAAAAAAAAAAAAAAAA', secret)
+    const { sink } = memorySink()
+    const seen: Progress[] = []
+    await downloadShare(info, sink, (p) => seen.push(p))
+    expect(seen.at(-2)).toEqual({
+      phase: 'waiting',
+      fraction: 20 / ciphertext.length,
+    })
+    expect(seen.at(-1)).toEqual({ phase: 'decrypting', fraction: 1 })
   })
 
   it('discards the sink when no download was granted', async () => {

@@ -1,6 +1,13 @@
 // Typed client for the file endpoints of the vaultd API (docs/SPEC.md section 7).
 
-import { ApiError, base, errorCode, request } from '../http.ts'
+import {
+  ApiError,
+  base,
+  errorCode,
+  refusal,
+  request,
+  waitSeconds,
+} from '../http.ts'
 
 export interface CreateRequest {
   size: number
@@ -28,6 +35,21 @@ export interface MetaResponse {
 export interface DownloadResponse {
   token: string
   downloads_left: number
+}
+
+/** What the server takes. */
+export interface ServerInfo {
+  /** The largest ciphertext a create accepts. */
+  maxFileBytes: number
+}
+
+/** Read from the answer about the session, which has it with and without one. */
+export async function serverInfo(): Promise<ServerInfo> {
+  const res = await fetch(`${base}/session`)
+  const body = (await res.json()) as { max_file_bytes?: unknown }
+  if (typeof body.max_file_bytes !== 'number')
+    throw new ApiError(res.status, 'unknown')
+  return { maxFileBytes: body.max_file_bytes }
 }
 
 export function createFile(req: CreateRequest): Promise<CreateResponse> {
@@ -96,8 +118,7 @@ export async function streamContent(
     if (taken === 0) return false
     throw new ApiError(0, 'network')
   }
-  if (res.status !== 204)
-    throw new ApiError(res.status, errorCode(await res.text()))
+  if (res.status !== 204) throw await refusal(res)
   return true
 }
 
@@ -117,7 +138,14 @@ export function uploadContent(
     }
     xhr.onload = () => {
       if (xhr.status === 204) resolve()
-      else reject(new ApiError(xhr.status, errorCode(xhr.responseText)))
+      else
+        reject(
+          new ApiError(
+            xhr.status,
+            errorCode(xhr.responseText),
+            waitSeconds(xhr.getResponseHeader('Retry-After')),
+          ),
+        )
     }
     xhr.onerror = () => reject(new ApiError(0, 'network'))
     xhr.send(body)
@@ -138,42 +166,72 @@ export function requestDownload(
   })
 }
 
+/** How long no byte may arrive before the download counts as waiting. */
+const silentAfter = 5_000
+/** How long until a silent connection is given up, as the server does (D014). */
+const droppedAfter = 60_000
+
 /**
  * Streams the ciphertext. The token stays valid until confirmDownload (D014),
- * so after a network error, of the request or of the body, or a 429 or 5xx
- * answer, the stream asks again for the bytes it has not delivered. It waits
- * a second, then twice as long after each failure that brought no byte, up to
- * 30 seconds, and stops at any other answer, such as the 404 of a token that
- * has expired.
+ * so after a network error, of the request or of the body, a minute without
+ * a byte, or a 429 or 5xx answer, the stream asks again for the bytes it has
+ * not delivered. It waits a second, then twice as long after each failure
+ * that brought no byte, up to 30 seconds, and stops at any other answer,
+ * such as the 404 of a token that has expired. onWaiting hears true when the
+ * wait for a byte begins to show and false when the byte arrives.
  */
 export async function downloadContent(
   id: string,
   token: string,
+  onWaiting: (waiting: boolean) => void = () => {},
 ): Promise<ReadableStream<Uint8Array>> {
   let received = 0
   let failures = 0
+  let connection = new AbortController()
+  /** Settles as work does, unless the connection stays silent too long. */
+  const heard = async <T>(work: Promise<T>): Promise<T> => {
+    const silent = setTimeout(() => onWaiting(true), silentAfter)
+    let drop: ReturnType<typeof setTimeout>
+    const dropped = new Promise<never>((_, reject) => {
+      drop = setTimeout(() => {
+        reject(new TypeError('the connection went silent'))
+        connection.abort()
+      }, droppedAfter)
+    })
+    try {
+      return await Promise.race([work, dropped])
+    } finally {
+      clearTimeout(silent)
+      clearTimeout(drop!)
+    }
+  }
+  const open = async () => {
+    connection = new AbortController()
+    const body = await heard(
+      fetchContent(id, token, received, connection.signal),
+    )
+    return body.getReader()
+  }
   const reopen = async (error: unknown) => {
     for (;;) {
       if (!mayPass(error)) throw error
+      onWaiting(true)
       const wait = Math.min(1000 * 2 ** failures++, 30_000)
       await new Promise((resolve) => setTimeout(resolve, wait))
       try {
-        return (await fetchContent(id, token, received)).getReader()
+        return await open()
       } catch (next) {
         error = next
       }
     }
   }
-  let reader = await fetchContent(id, token, 0).then(
-    (body) => body.getReader(),
-    reopen,
-  )
+  let reader = await open().catch(reopen)
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       let next: ReadableStreamReadResult<Uint8Array>
       for (;;) {
         try {
-          next = await reader.read()
+          next = await heard(reader.read())
           break
         } catch (error) {
           reader = await reopen(error)
@@ -183,6 +241,7 @@ export async function downloadContent(
         controller.close()
         return
       }
+      onWaiting(false)
       received += next.value.length
       failures = 0
       controller.enqueue(next.value)
@@ -215,13 +274,13 @@ async function fetchContent(
   id: string,
   token: string,
   from: number,
+  signal: AbortSignal,
 ): Promise<ReadableStream<Uint8Array>> {
-  const res = await fetch(
-    `${base}/files/${id}/content?token=${token}`,
-    from > 0 ? { headers: { Range: `bytes=${from}-` } } : undefined,
-  )
-  if (res.status !== (from > 0 ? 206 : 200))
-    throw new ApiError(res.status, errorCode(await res.text()))
+  const res = await fetch(`${base}/files/${id}/content?token=${token}`, {
+    headers: from > 0 ? { Range: `bytes=${from}-` } : {},
+    signal,
+  })
+  if (res.status !== (from > 0 ? 206 : 200)) throw await refusal(res)
   if (!res.body) throw new ApiError(0, 'no_body')
   return res.body
 }

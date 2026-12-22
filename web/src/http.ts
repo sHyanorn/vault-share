@@ -6,12 +6,29 @@ export const base = '/api/v1'
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** The seconds the server asks to wait before another try, when it does. */
+  readonly retryAfter?: number
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, retryAfter?: number) {
     super(`${status} ${code}`)
     this.status = status
     this.code = code
+    this.retryAfter = retryAfter
   }
+}
+
+/** The error an answer other than the expected one stands for. */
+export async function refusal(res: Response): Promise<ApiError> {
+  return new ApiError(
+    res.status,
+    errorCode(await res.text()),
+    waitSeconds(res.headers.get('Retry-After')),
+  )
+}
+
+/** The seconds a Retry-After header names; vaultd sends no dates in it. */
+export function waitSeconds(header: string | null): number | undefined {
+  return header && /^\d+$/.test(header) ? Number(header) : undefined
 }
 
 let sessionEnded: ((error: ApiError) => void) | null = null
@@ -59,7 +76,7 @@ export async function request<T>(
     throw new ApiError(0, 'network')
   }
   if (!res.ok || (options.status && res.status !== options.status)) {
-    const error = new ApiError(res.status, errorCode(await res.text()))
+    const error = await refusal(res)
     if (error.code === 'unauthenticated') sessionEnded?.(error)
     throw error
   }

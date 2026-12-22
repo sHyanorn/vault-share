@@ -33,6 +33,22 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(digits)} ${units[unit]}`
 }
 
+/** A wait of at least a second, rounded up so that it is long enough. */
+export function formatWait(seconds: number): string {
+  let value = seconds
+  let unit = 'second'
+  if (value >= 60) {
+    value /= 60
+    unit = 'minute'
+    if (value >= 60) {
+      value /= 60
+      unit = 'hour'
+    }
+  }
+  value = Math.ceil(value)
+  return `${value} ${unit}${value === 1 ? '' : 's'}`
+}
+
 export function formatExpiry(expiresAt: Date, now = new Date()): string {
   const hours = Math.max(
     0,
