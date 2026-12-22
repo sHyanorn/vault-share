@@ -20,6 +20,7 @@ import {
   test,
   type Browser,
   type Download,
+  type Locator,
   type Page,
 } from '@playwright/test'
 
@@ -92,14 +93,32 @@ async function createLink(
     await page.getByRole('button', { name: 'Add a password' }).click()
     await page.getByLabel('Password').fill(options.password)
   }
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(page.getByText('Your link is ready')).toBeVisible({
-    timeout: 60_000,
-  })
+  await submit(page, page.getByText('Your link is ready'))
   const [link, deleteLink] = await page
     .locator('.share-link code')
     .allTextContents()
   return { link: link!, deleteLink: deleteLink! }
+}
+
+/**
+ * Shares the chosen file and waits for outcome. Every test is the same client
+ * to the create budget, which refills one file in 6 s, so a refused create is
+ * sent again.
+ */
+async function submit(page: Page, outcome: Locator, button = 'Create link') {
+  await page.getByRole('button', { name: button }).click()
+  await settle(page, outcome)
+}
+
+async function settle(page: Page, outcome: Locator) {
+  const spent = page.getByText(/^Too many uploads from your network/)
+  for (;;) {
+    await expect(outcome.or(spent)).toBeVisible({ timeout: 300_000 })
+    if (!(await spent.isVisible())) return
+    await page.waitForTimeout(6_500)
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(spent).toBeHidden()
+  }
 }
 
 async function download(page: Page) {
@@ -297,12 +316,12 @@ test('a file deleted after it was chosen says it could not be read', async ({
     await page.goto('/')
     await page.setInputFiles('input[type=file]', path)
     await rm(path)
-    await page.getByRole('button', { name: 'Create link' }).click()
-    await expect(
+    await submit(
+      page,
       page.getByText(
         'The file could not be read. It may have been moved, changed or deleted. Nothing was shared.',
       ),
-    ).toBeVisible()
+    )
   } finally {
     await rm(dir, { recursive: true })
   }
@@ -318,9 +337,10 @@ test('a failed upload deletes its record before the next try', async ({
   await page.route('**/api/v1/files**', async (route) => {
     const method = route.request().method()
     const url = new URL(route.request().url())
-    // An upload over HTTP/1.1 is tried as a stream and then as a Blob.
+    // An upload over HTTP/1.1 is tried as a stream and then as a Blob,
     const step = `${method} ${url.pathname.split('/')[4] ?? ''}`
-    if (method !== 'PUT' || sent.at(-1) !== step) sent.push(step)
+    // and a create over the budget is sent again.
+    if (method === 'DELETE' || sent.at(-1) !== step) sent.push(step)
     if (down && method !== 'POST') await route.abort('internetdisconnected')
     else await route.fallback()
   })
@@ -330,12 +350,10 @@ test('a failed upload deletes its record before the next try', async ({
     mimeType: 'application/octet-stream',
     buffer: randomBytes(1000),
   })
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(page.getByText('Upload failed')).toBeVisible()
+  await submit(page, page.getByText('The server could not be reached.'))
   await expect.poll(() => sent.length).toBe(3)
   down = false
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.getByText('Your link is ready')).toBeVisible()
+  await submit(page, page.getByText('Your link is ready'), 'Try again')
   const [, first] = sent[1]!.split(' ')
   const second = (await page.locator('.share-link code').first().innerText())
     .split('/f/')[1]!
@@ -445,7 +463,7 @@ test('the browser asks before a tab with a transfer under way closes', async ({
   }
   let letGo = () => {}
   const held = new Promise<void>((resolve) => (letGo = resolve))
-  await page.route('**/content', async (route) => {
+  await page.route('**/api/v1/files', async (route) => {
     await held
     await route.fallback()
   })
@@ -455,11 +473,10 @@ test('the browser asks before a tab with a transfer under way closes', async ({
     mimeType: 'application/octet-stream',
     buffer: randomBytes(1 << 20),
   })
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(page.getByRole('progressbar')).toBeVisible()
+  await submit(page, page.getByRole('progressbar'))
   expect(await asks(page)).toBe(true)
   letGo()
-  await expect(page.getByText('Your link is ready')).toBeVisible()
+  await settle(page, page.getByText('Your link is ready'))
   const link = await page.locator('.share-link code').first().innerText()
 
   const visit = await context.newPage()
@@ -518,10 +535,7 @@ test('an upload holds no whole copy of the file in memory', async ({
       const page = await browser.newPage({ baseURL, ignoreHTTPSErrors: true })
       await page.goto('/')
       await page.setInputFiles('input[type=file]', path)
-      await page.getByRole('button', { name: 'Create link' }).click()
-      await expect(page.getByText('Your link is ready')).toBeVisible({
-        timeout: 300_000,
-      })
+      await submit(page, page.getByText('Your link is ready'))
       const link = await page.locator('.share-link code').first().textContent()
       uploads.push({ mib, path, link: link!, peaks: await peakMemory(browser) })
       await browser.close()
@@ -643,10 +657,7 @@ test('a streamed download holds no whole copy of the file in memory', async ({
       const page = await uploader.newPage({ baseURL, ignoreHTTPSErrors: true })
       await firstLoad(page, '/')
       await page.setInputFiles('input[type=file]', path)
-      await page.getByRole('button', { name: 'Create link' }).click()
-      await expect(page.getByText('Your link is ready')).toBeVisible({
-        timeout: 300_000,
-      })
+      await submit(page, page.getByText('Your link is ready'))
       const link = await page.locator('.share-link code').first().textContent()
       shares.push({ mib, path, link: link! })
       await page.close()
@@ -811,10 +822,7 @@ test('several files go up as one zip that unzip opens', async ({
   await page.setInputFiles('input[type=file]', files)
   const name = 'report.pdf and 1 more.zip'
   await expect(page.getByText(name)).toBeVisible()
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(page.getByText('Your link is ready')).toBeVisible({
-    timeout: 60_000,
-  })
+  await submit(page, page.getByText('Your link is ready'))
   const link = await page.locator('.share-link code').first().textContent()
 
   const recipient = await context.newPage()

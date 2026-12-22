@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sHyanorn/vault-share/server/internal/audit"
+	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
 // The production parameters take tens of milliseconds a hash and far longer
@@ -847,23 +848,87 @@ func TestSignOutFinishesAfterHangUp(t *testing.T) {
 	}
 }
 
-// The upload page learns the file limit from the answer about the session,
-// with one and without.
-func TestSessionAnswersNameTheFileLimit(t *testing.T) {
-	e := newEnv(t)
-	b := e.browser()
-	for _, want := range []int{http.StatusUnauthorized, http.StatusOK} {
-		status, body := b.send(http.MethodGet, "/api/v1/session", nil, nil)
-		var got serverInfo
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatal(err)
+// The upload page learns the file limit and who may upload from the answer
+// about the session, with one and without.
+func TestSessionAnswersDescribeTheServer(t *testing.T) {
+	for _, tc := range []struct {
+		accountsOnly bool
+		uploads      string
+	}{{false, "open"}, {true, "accounts"}} {
+		e := newEnvWith(t, func(o *Options) { o.AccountUploads = tc.accountsOnly })
+		b := e.browser()
+		for _, want := range []int{http.StatusUnauthorized, http.StatusOK} {
+			status, body := b.send(http.MethodGet, "/api/v1/session", nil, nil)
+			var got serverInfo
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if status != want || got != (serverInfo{MaxFileBytes: maxTestFileBytes, Uploads: tc.uploads}) {
+				t.Errorf("GET /session: %d %s, want %d with max_file_bytes %d and uploads %s", status, body, want, maxTestFileBytes, tc.uploads)
+			}
+			if want == http.StatusUnauthorized && errorCode(body) != "unauthenticated" {
+				t.Errorf("without a session: %s", body)
+			}
+			b.signup(newCreds("alice"))
 		}
-		if status != want || got.MaxFileBytes != maxTestFileBytes {
-			t.Errorf("GET /session: %d %s, want %d with max_file_bytes %d", status, body, want, maxTestFileBytes)
+	}
+}
+
+// With uploads for accounts only, a create asks for a session and nothing
+// else does: the file goes up with its owner token, also when the session has
+// ended meanwhile, and a recipient needs no account.
+func TestUploadsForAccountsOnly(t *testing.T) {
+	e := newEnvWith(t, func(o *Options) {
+		o.TrustedProxies = loopbackProxies
+		o.AccountUploads = true
+	})
+	req := validCreate(1000)
+	authKey := randomBytes(32)
+	req.AuthKey = encoding.EncodeToString(authKey)
+	refused := func(who string, b *browser, want int, code string) {
+		t.Helper()
+		if status, body := b.send(http.MethodPost, "/api/v1/files", req, nil); status != want || errorCode(body) != code {
+			t.Errorf("%s: %d %s, want %d %s", who, status, body, want, code)
 		}
-		if want == http.StatusUnauthorized && !strings.Contains(string(body), `"code":"unauthenticated"`) {
-			t.Errorf("without a session: %s", body)
-		}
-		b.signup(newCreds("alice"))
+	}
+	stranger, garbage := e.browser(), e.browser()
+	garbage.cookies[sessionCookie] = encoding.EncodeToString(randomBytes(32))
+	refused("without a session", stranger, http.StatusUnauthorized, "unauthenticated")
+	refused("with a made-up session", garbage, http.StatusUnauthorized, "unauthenticated")
+
+	alice := e.browser()
+	alice.signup(newCreds("alice"))
+	// Another site's page sends the cookie at most in a browser that ignores
+	// SameSite; the request is refused all the same (D022).
+	alice.headers = map[string]string{"Sec-Fetch-Site": "cross-site"}
+	refused("from another site", alice, http.StatusForbidden, "cross_origin")
+	alice.headers = map[string]string{"Origin": "https://attacker.example"}
+	refused("from another origin", alice, http.StatusForbidden, "cross_origin")
+	alice.headers = nil
+	if used, _ := e.store.Usage(context.Background()); used != 0 {
+		t.Errorf("refused creates were charged %d bytes", used)
+	}
+
+	var created createResponse
+	if status, body := alice.send(http.MethodPost, "/api/v1/files", req, &created); status != http.StatusCreated {
+		t.Fatalf("signed in: %d %s", status, body)
+	}
+	e.advance(store.SessionIdle)
+	refused("once the session has ended", alice, http.StatusUnauthorized, "unauthenticated")
+	e.advance(-store.SessionIdle)
+
+	sh := share{id: created.ID, owner: created.OwnerToken, authKey: authKey, content: randomBytes(1000)}
+	if status := e.upload(sh, sh.owner, sh.content); status != http.StatusNoContent {
+		t.Fatalf("content with the owner token: %d", status)
+	}
+	dl, status := e.token(sh)
+	if status != http.StatusOK {
+		t.Fatalf("download without an account: %d", status)
+	}
+	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
+		t.Errorf("content without an account: %d, %d bytes", status, len(body))
+	}
+	if status := e.received(sh.id, dl.Token); status != http.StatusNoContent {
+		t.Errorf("confirmation without an account: %d", status)
 	}
 }

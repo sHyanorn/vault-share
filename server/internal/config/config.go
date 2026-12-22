@@ -48,6 +48,9 @@ type Config struct {
 	// SignupClosed refuses new accounts (VAULT_SIGNUP=closed); the default
 	// is open.
 	SignupClosed bool
+	// AccountUploads lets only signed-in users upload (VAULT_UPLOADS=accounts);
+	// the default, open, lets everyone.
+	AccountUploads bool
 	// MaxAccounts caps the number of accounts (VAULT_MAX_ACCOUNTS).
 	MaxAccounts int
 }
@@ -158,6 +161,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.SignupClosed = true
 	default:
 		fail("SIGNUP", errors.New(`must be "open" or "closed"`))
+	}
+
+	switch get("UPLOADS", "open") {
+	case "open":
+	case "accounts":
+		cfg.AccountUploads = true
+	default:
+		fail("UPLOADS", errors.New(`must be "open" or "accounts"`))
 	}
 
 	if n, err := strconv.Atoi(get("MAX_ACCOUNTS", "10000")); err != nil || n < 1 || n > 10_000_000 {

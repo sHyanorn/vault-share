@@ -159,7 +159,7 @@ The server never sees a file's password (D019); the threat model lists how it ca
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/v1/files` | Create an upload; returns the id and upload URL |
+| POST | `/api/v1/files` | Create an upload; returns the id and upload URL. Needs a session with `VAULT_UPLOADS=accounts` |
 | PUT | `/api/v1/files/{id}/content` | Stream the ciphertext upload |
 | GET | `/api/v1/files/{id}/meta` | Return the encrypted metadata and an auth challenge |
 | POST | `/api/v1/files/{id}/download` | Submit the challenge signature; returns a download token |
@@ -170,7 +170,7 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | POST | `/api/v1/account/salt` | The salt to derive with; a username without an account gets a stable one of its own |
 | POST | `/api/v1/session` | Sign in; returns a session, or a ticket when the account has a second step |
 | POST | `/api/v1/session/totp` | Complete a sign-in with a TOTP or recovery code |
-| GET | `/api/v1/session` | The signed-in account and the device key, or 401. Both answers also carry `max_file_bytes`, the largest ciphertext a create accepts |
+| GET | `/api/v1/session` | The signed-in account and the device key, or 401. Both answers also carry `max_file_bytes`, the largest ciphertext a create accepts, and `uploads`, `open` or `accounts` (D047) |
 | DELETE | `/api/v1/session` | Sign out; 204 with or without a live session |
 | POST | `/api/v1/account/password` | Change the password, which ends every other session |
 | DELETE | `/api/v1/account` | Delete the account and the files it keeps |
@@ -231,7 +231,7 @@ Sharing needs no account. With one, every file you share appears under My files,
 - **Sessions.** An HttpOnly `__Host-` cookie with SameSite=Strict, ending after an hour idle or a day in all. Between page loads the browser keeps the account key sealed under a key the server releases only to the live session. A sign-out the server did not confirm is shown as pending and sent again, and a session that could not be checked is shown as such, not as signed out.
 - **Two-factor sign-in.** Optional TOTP with any authenticator app, and ten one-time recovery codes.
 
-There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working. `VAULT_SIGNUP=closed` turns sign-ups off.
+There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working. `VAULT_SIGNUP=closed` turns sign-ups off, and `VAULT_UPLOADS=accounts` lets only signed-in users upload.
 
 ### Security
 

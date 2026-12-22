@@ -41,15 +41,23 @@ export interface DownloadResponse {
 export interface ServerInfo {
   /** The largest ciphertext a create accepts. */
   maxFileBytes: number
+  /** Whether an upload needs an account. */
+  accountUploads: boolean
 }
 
 /** Read from the answer about the session, which has it with and without one. */
 export async function serverInfo(): Promise<ServerInfo> {
   const res = await fetch(`${base}/session`)
-  const body = (await res.json()) as { max_file_bytes?: unknown }
+  const body = (await res.json()) as {
+    max_file_bytes?: unknown
+    uploads?: unknown
+  }
   if (typeof body.max_file_bytes !== 'number')
     throw new ApiError(res.status, 'unknown')
-  return { maxFileBytes: body.max_file_bytes }
+  return {
+    maxFileBytes: body.max_file_bytes,
+    accountUploads: body.uploads === 'accounts',
+  }
 }
 
 export function createFile(req: CreateRequest): Promise<CreateResponse> {

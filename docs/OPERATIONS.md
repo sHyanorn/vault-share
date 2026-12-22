@@ -115,6 +115,20 @@ With a new key:
 
 Without accounts in the database, a missing `account.key` is created as on a first start.
 
+## Who may upload
+
+Sharing needs no account, so closing sign-ups alone stops no upload.
+
+| `VAULT_UPLOADS` | `VAULT_SIGNUP` | Who can upload |
+|---|---|---|
+| `open` (default) | `open` (default) or `closed` | Everyone who can open the page |
+| `accounts` | `open` | Everyone who signs up |
+| `accounts` | `closed` | The accounts there are |
+
+A recipient never needs an account.
+
+**The first account.** vaultd has no command that creates one. Start with sign-ups open, open the page and create your account and those of the people who should have one. Then set `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d` again. Until then anyone who finds the address can sign up too, and vaultd has no way to remove another person's account. To add someone later, open sign-ups again for as long as it takes.
+
 ## Account cap
 
 When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` accounts (10,000 by default). Raise `VAULT_MAX_ACCOUNTS` and restart vaultd. Accounts never expire, and vaultd provides no way to delete an account other than its owner's own deletion.
