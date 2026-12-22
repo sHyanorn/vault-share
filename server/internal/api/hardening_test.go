@@ -454,7 +454,7 @@ func (r *roomBlobs) Room(context.Context) (int64, error) { return r.room, nil }
 func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
 	const size = maxTestFileBytes
 	charge := store.Charge(size, 64)
-	disk := &roomBlobs{room: 2*charge + health.MinFreeBytes}
+	disk := &roomBlobs{room: 2*charge + 1000 + health.MinFreeBytes}
 	var logs bytes.Buffer
 	e := newEnvWith(t, func(o *Options) {
 		disk.Store = o.Blobs
@@ -472,8 +472,9 @@ func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
 			t.Fatalf("a third file on a disk for two: %d %s", status, body)
 		}
 	}
-	if !strings.Contains(logs.String(), "the disk is full") {
-		t.Errorf("not logged: %s", logs.String())
+	// What the two waiting files will take is not room for a third.
+	if want := fmt.Sprintf(`"upload refused: the disk is full","needed":%d,"room":1000,`, charge); !strings.Contains(logs.String(), want) {
+		t.Errorf("log lacks %s: %s", want, logs.String())
 	}
 	// Both arrive and take their place on the disk.
 	for _, sh := range []share{first, second} {
@@ -483,6 +484,54 @@ func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
 	}
 	disk.room = charge + health.MinFreeBytes
 	e.create(size, 1, 3600)
+}
+
+// endingBlobs lets an upload end right after the room was read.
+type endingBlobs struct {
+	blob.Store
+	room int64
+	end  func()
+}
+
+func (e *endingBlobs) Room(context.Context) (int64, error) {
+	if e.end != nil {
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			e.end()
+		}()
+		// A create that holds the database makes the upload wait for it.
+		select {
+		case <-ended:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	return e.room, nil
+}
+
+// The room counts what an upload in progress has written as still free,
+// because its record reserves it. An upload that ends between the two looks
+// must not be in the one and missing from the other.
+func TestCreateCountsAnUploadThatEndsMeanwhile(t *testing.T) {
+	const size = maxTestFileBytes
+	disk := &endingBlobs{room: store.Charge(size, 64) + health.MinFreeBytes}
+	e := newEnvWith(t, func(o *Options) {
+		disk.Store = o.Blobs
+		o.Blobs = disk
+	})
+	running := e.create(size, 1, 3600) // takes all of the room
+	marked := make(chan error, 1)
+	disk.end = func() {
+		_, err := e.store.MarkUploaded(context.Background(), running.id, e.clock())
+		marked <- err
+	}
+	status, body := e.request(http.MethodPost, "/api/v1/files", validCreate(size), nil, nil)
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("a second file on a disk for one: %d %s", status, body)
+	}
+	if err := <-marked; err != nil {
+		t.Errorf("the upload could not end: %v", err)
+	}
 }
 
 func TestStorageBudgetPerClient(t *testing.T) {

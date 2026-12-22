@@ -3,6 +3,7 @@ package blob
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,18 +104,20 @@ func TestRoomCountsUploadsInProgressAsNotWritten(t *testing.T) {
 	if err != nil || before <= 0 {
 		t.Fatalf("room %d (%v)", before, err)
 	}
-	const part = 1 << 40
-	f, err := os.Create(filepath.Join(dir, "tmp", "upload-x"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := f.Truncate(part); err != nil {
-		t.Skipf("no sparse file of 1 TiB here: %v", err)
+	const part, uploads = 1 << 40, 3
+	for i := range uploads {
+		f, err := os.Create(filepath.Join(dir, "tmp", fmt.Sprintf("upload-%d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := f.Truncate(part); err != nil {
+			t.Skipf("no sparse file of 1 TiB here: %v", err)
+		}
 	}
 	after, err := d.Room(ctx)
-	if diff := after - before; err != nil || diff < part/2 || diff > part*3/2 {
-		t.Errorf("room grew by %d (%v) with an upload of %d in progress", diff, err, int64(part))
+	if diff := after - before; err != nil || diff < uploads*part-part/2 || diff > uploads*part+part/2 {
+		t.Errorf("room grew by %d (%v) with %d uploads of %d in progress", diff, err, uploads, int64(part))
 	}
 }
 

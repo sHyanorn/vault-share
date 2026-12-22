@@ -20,6 +20,11 @@ var t0 = time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 
 const noLimit = 1 << 50
 
+// free is a storage with n bytes of free space.
+func free(n int64) func() (int64, error) {
+	return func() (int64, error) { return n, nil }
+}
+
 func openTest(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
@@ -46,8 +51,8 @@ func sample(id string) File {
 func mustCreate(t *testing.T, s *Store, f File, uploaded bool) {
 	t.Helper()
 	ctx := context.Background()
-	if ok, err := s.CreateFile(ctx, f, noLimit, noLimit); err != nil || !ok {
-		t.Fatalf("CreateFile: ok=%v err=%v", ok, err)
+	if a, err := s.CreateFile(ctx, f, noLimit, free(noLimit)); err != nil || !a.Created {
+		t.Fatalf("CreateFile: %+v, %v", a, err)
 	}
 	if uploaded {
 		if ok, err := s.MarkUploaded(ctx, f.ID, f.CreatedAt); err != nil || !ok {
@@ -525,12 +530,12 @@ func TestQuotaIsAtomic(t *testing.T) {
 	for i := range 32 {
 		wg.Go(func() {
 			g := sample(fmt.Sprintf("file-%d", i))
-			ok, err := s.CreateFile(ctx, g, quota, noLimit)
+			a, err := s.CreateFile(ctx, g, quota, free(noLimit))
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			if ok {
+			if a.Created {
 				created.Add(1)
 			}
 		})
@@ -554,12 +559,18 @@ func TestCreateFitsTheRoomBesidePendingRecords(t *testing.T) {
 	mustCreate(t, s, sample("stored"), true)
 	mustCreate(t, s, sample("pending"), false)
 	for _, tc := range []struct {
-		room int64
-		want bool
-	}{{2*charge - 1, false}, {2 * charge, true}, {2 * charge, false}, {3 * charge, true}, {-1, false}} {
-		got, err := s.CreateFile(ctx, sample(fmt.Sprint("file-", tc.room, tc.want)), noLimit, tc.room)
+		space int64
+		want  Admission
+	}{
+		{2*charge - 1, Admission{false, 2 * charge, charge - 1}},
+		{2 * charge, Admission{true, 2 * charge, charge}},
+		{2 * charge, Admission{false, 3 * charge, 0}},
+		{3 * charge, Admission{true, 3 * charge, charge}},
+		{-1, Admission{false, 4 * charge, -1 - 3*charge}},
+	} {
+		got, err := s.CreateFile(ctx, sample(fmt.Sprint("file-", tc.space, tc.want.Created)), noLimit, free(tc.space))
 		if err != nil || got != tc.want {
-			t.Errorf("room for %d charges: created %t (%v), want %t", tc.room/charge, got, err, tc.want)
+			t.Errorf("space for %d charges: %+v (%v), want %+v", tc.space/charge, got, err, tc.want)
 		}
 	}
 }
