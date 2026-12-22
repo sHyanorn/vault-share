@@ -114,3 +114,72 @@ func TestDeletingAnAccountDeletesItsFiles(t *testing.T) {
 		t.Error("cleanup kept the content")
 	}
 }
+
+// Where uploads need an account, a file goes with the account that made it,
+// also when the page could not add it to My files, and an upload that is
+// running ends without a file (D049).
+func TestRemovingAnAccountTakesFilesItNeverKept(t *testing.T) {
+	held := &heldBlobs{held: make(chan struct{}), release: make(chan struct{})}
+	e := newEnvWith(t, func(o *Options) {
+		o.AccountUploads = true
+		held.Store = o.Blobs
+		o.Blobs = held
+	})
+	b := e.browser()
+	b.signup(newCreds("alice"))
+	create := func() share {
+		t.Helper()
+		sh := share{authKey: randomBytes(32), content: randomBytes(1000)}
+		req := validCreate(1000)
+		req.AuthKey = encoding.EncodeToString(sh.authKey)
+		var created createResponse
+		if status, body := b.send(http.MethodPost, "/api/v1/files", req, &created); status != http.StatusCreated {
+			t.Fatalf("create: %d %s", status, body)
+		}
+		sh.id, sh.owner = created.ID, created.OwnerToken
+		return sh
+	}
+	running, unsent, stored := create(), create(), create()
+	done := held.uploadHeld(t, e, running)
+	if status := e.upload(stored, stored.owner, stored.content); status != http.StatusNoContent {
+		t.Fatalf("upload: %d", status)
+	}
+	if _, status := e.meta(stored.id); status != http.StatusOK {
+		t.Fatalf("before the removal: %d", status)
+	}
+	if _, files := b.kept(); len(files.Files) != 0 {
+		t.Errorf("My files lists what the page did not add: %+v", files)
+	}
+
+	ctx := context.Background()
+	u, err := e.store.UserByName(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DeleteUser(ctx, u.ID, e.clock(), nil); err != nil {
+		t.Fatal(err)
+	}
+	unknown := func(when string) {
+		t.Helper()
+		for name, sh := range map[string]share{"stored": stored, "running": running, "unsent": unsent} {
+			if _, status := e.meta(sh.id); status != http.StatusNotFound {
+				t.Errorf("%s, the %s file's link: %d", when, name, status)
+			}
+		}
+	}
+	unknown("at once")
+	if status, _ := b.send(http.MethodPost, "/api/v1/files", validCreate(1000), nil); status != http.StatusUnauthorized {
+		t.Errorf("a create after the removal: %d", status)
+	}
+	if status := e.upload(unsent, unsent.owner, unsent.content); status != http.StatusNotFound {
+		t.Errorf("an upload that starts after the removal: %d", status)
+	}
+	close(held.release)
+	if status := <-done; status != http.StatusNotFound {
+		t.Errorf("the upload that was running: %d, want 404", status)
+	}
+	unknown("once the upload has ended")
+	if e.blobExists(running.id) {
+		t.Error("the content of the running upload stays")
+	}
+}
