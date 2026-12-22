@@ -4,6 +4,8 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
 - Dependency updates: the client builds with Node 22.23.5 and hash-wasm 4.13.0, the server uses golang.org/x/crypto 0.59.0 and aws-sdk-go-v2 1.48.0, and crosscheck uses cryptography 51.0.1 (dc84041, 65bc8f6, cb6ace1, 966fbdc).
 - Each release publishes the vaultd and Caddy images for amd64 and arm64 on GHCR, attested by the release workflow, and attaches a `compose.image.yaml` that runs them by digest without a clone (3bd69fc; D042).
 
