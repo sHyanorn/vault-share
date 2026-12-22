@@ -44,7 +44,8 @@ type Options struct {
 	WebDir string
 	// AccountKey is the 32-byte key the server keys for accounts derive from.
 	AccountKey []byte
-	// SignupClosed refuses new accounts; existing ones still sign in.
+	// SignupClosed refuses new accounts without an invitation; existing ones
+	// still sign in.
 	SignupClosed bool
 	// AccountUploads lets only signed-in users create a file. Everything else
 	// about a file needs its link or its owner token and no account.
@@ -125,6 +126,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		sessionLocks: newLockouts(lockoutFailures, now),
 		issuer:       opts.Host,
 		signup:       !opts.SignupClosed,
+		signups:      newLimiterSet(limits.Signup, now),
 		maxAccounts:  opts.MaxAccounts,
 		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes, Uploads: "open", Signup: "open"},
 		now:          now,
@@ -164,9 +166,9 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		r.Delete("/files/{id}/content", h.received)
 		r.Delete("/files/{id}", h.remove)
 
-		signup := rateLimit(newLimiterSet(limits.Signup, now))
 		login := rateLimit(newLimiterSet(limits.Login, now))
-		r.With(signup).Post("/account", a.signupHandler)
+		r.Post("/account", a.signupHandler)
+		r.Post("/account/invitation", a.invitationHandler)
 		r.With(login).Post("/account/salt", a.saltHandler)
 		r.With(login).Post("/account/password", a.withSession(a.passwordHandler))
 		r.With(login).Delete("/account", a.withSession(a.deleteHandler))

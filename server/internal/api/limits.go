@@ -31,9 +31,10 @@ type Limits struct {
 
 // DefaultLimits suit a small public instance. The storage budget lets one
 // client reserve 4 GiB a day, so filling the default 20 GiB quota takes
-// several clients rather than one. A client may open five accounts an hour;
-// the sign-in budget covers the salt lookup, the sign-in and the account
-// changes that ask for the password again.
+// several clients rather than one. A client may open five accounts an hour,
+// and an invitation has the same budget of its own (D049); the sign-in
+// budget covers the salt lookup, the sign-in and the account changes that
+// ask for the password again.
 var DefaultLimits = Limits{
 	General:  Budget{PerMinute: 120, Burst: 60},
 	Create:   Budget{PerMinute: 10, Burst: 10},
@@ -201,17 +202,23 @@ func (p *inProgress) start(key string) (done func(), ok bool) {
 	}, true
 }
 
+// admit takes one token from key's bucket, or answers 429 when it is empty.
+func (s *limiterSet) admit(w http.ResponseWriter, key string) bool {
+	if s.allow(key) {
+		return true
+	}
+	w.Header().Set("Retry-After", retryAfter(time.Duration(float64(time.Second)/float64(s.limit))))
+	writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
+	return false
+}
+
 // rateLimit answers 429 once the client's bucket is empty.
 func rateLimit(set *limiterSet) func(http.Handler) http.Handler {
-	oneToken := retryAfter(time.Duration(float64(time.Second) / float64(set.limit)))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !set.allow(bucketFrom(r.Context())) {
-				w.Header().Set("Retry-After", oneToken)
-				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
-				return
+			if set.admit(w, bucketFrom(r.Context())) {
+				next.ServeHTTP(w, r)
 			}
-			next.ServeHTTP(w, r)
 		})
 	}
 }

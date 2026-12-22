@@ -56,7 +56,17 @@ func (s *Store) HasUsers(ctx context.Context) (bool, error) {
 // id, ErrUsernameTaken or ErrCapacity. The id comes from account_ids, so it
 // was never held by an account before (D037).
 func (s *Store) CreateUser(ctx context.Context, u User, max int) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
+	var id int64
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		id, err = insertUser(ctx, tx, u, max)
+		return err
+	})
+	return id, err
+}
+
+func insertUser(ctx context.Context, tx *sql.Tx, u User, max int) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO users (id, username, salt, auth_hash, sealed_key, created_at)
 		SELECT (SELECT next FROM account_ids WHERE id = 1), ?, ?, ?, ?, ?
 		WHERE (SELECT COUNT(*) FROM users) < ?
@@ -70,8 +80,8 @@ func (s *Store) CreateUser(ctx context.Context, u User, max int) (int64, error) 
 		return 0, err
 	}
 	if n == 0 {
-		taken, err := s.exists(ctx, `SELECT 1 FROM users WHERE username = ?`, u.Username)
-		if err != nil {
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = ?)`, u.Username).Scan(&taken); err != nil {
 			return 0, err
 		}
 		if taken {
