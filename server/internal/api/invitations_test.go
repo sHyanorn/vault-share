@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,25 @@ func TestAnInvitationOpensClosedSignUpsOnce(t *testing.T) {
 		t.Errorf("a taken name: %d %s", status, code)
 	}
 	check("one refused for its name", second, "")
+}
+
+// Made-up tokens must not take the few places for password hashing.
+func TestARefusedInvitationCostsNoHash(t *testing.T) {
+	e := newInvitedEnv(t)
+	a := &accounts{store: e.store, hasher: newHasher(testAuthParams), signups: newLimiterSet(DefaultLimits.Signup, e.clock),
+		now: e.clock, log: slog.New(slog.DiscardHandler)}
+	for range hashSlots {
+		a.hasher.slots <- struct{}{}
+	}
+	c := newCreds("mallory")
+	rec := httptest.NewRecorder()
+	a.signupHandler(rec, httptest.NewRequest(http.MethodPost, "/api/v1/account", bytes.NewReader(mustJSON(signupRequest{
+		Username: c.username, Salt: encoding.EncodeToString(c.salt), Auth: encoding.EncodeToString(c.auth),
+		SealedKey: encoding.EncodeToString(c.sealed), Invitation: encoding.EncodeToString(randomBytes(16)),
+	}))))
+	if code := errorCode(rec.Body.Bytes()); code != "invitation_unknown" {
+		t.Errorf("with every hash slot taken: %d %s, want invitation_unknown", rec.Code, code)
+	}
 }
 
 func TestTwoSignUpsAtOnceWithOneInvitation(t *testing.T) {
