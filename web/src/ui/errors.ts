@@ -18,7 +18,6 @@ const byCode: Record<Task, Record<string, string>> = {
     wrong_password: 'Wrong password.',
     wrong_code: 'Wrong code. Try again.',
     locked: 'Too many attempts. Try again in 15 minutes.',
-    rate_limited: 'Too many attempts from your network. Try again later.',
     busy: 'The server is busy. Try again in a moment.',
     username_taken: 'That username is taken.',
     invalid_username:
@@ -59,6 +58,8 @@ export function describeError(error: unknown, task: Task): string {
   }
   switch (task) {
     case 'account':
+      if (error instanceof ApiError && error.code === 'rate_limited')
+        return `Too many attempts from your network. ${tryAgain(error)}`
       // Argon2id needs 64 MiB, which a low-memory device may not grant.
       if (
         error instanceof RangeError ||
