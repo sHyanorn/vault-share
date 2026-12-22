@@ -13,9 +13,44 @@ import { useRouter } from '../ui/router.ts'
 import { useServerInfo } from '../ui/server.ts'
 
 export default function SignUpPage() {
+  const { info, asked } = useServerInfo()
+  if (!asked) return <div className="card placeholder-card" aria-busy="true" />
+  if (info?.signupClosed)
+    return <NoSignUp reason="This server is not taking new accounts." />
+  return <SignUpForm />
+}
+
+/** Stands in for the form where it would be refused. */
+export function NoSignUp({ reason }: { reason: string }) {
+  return (
+    <section className="card stack enter">
+      <Hero
+        icon={<UserIcon />}
+        title="Create an account"
+        text={reason}
+        tone="muted"
+      />
+      <ToSignIn />
+    </section>
+  )
+}
+
+function ToSignIn() {
+  const { navigate } = useRouter()
+  return (
+    <button
+      type="button"
+      className="link-btn"
+      onClick={() => navigate('/signin')}
+    >
+      I have an account
+    </button>
+  )
+}
+
+export function SignUpForm({ invitation }: { invitation?: string }) {
   const { setAccount } = useSession()
   const { navigate } = useRouter()
-  const { info, asked } = useServerInfo()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const { busy, error, run } = useAction('account')
@@ -30,33 +65,11 @@ export default function SignUpPage() {
     event.preventDefault()
     if (!nameOk || !passwordOk) return
     void run(async () => {
-      setAccount(await signUp(username, password))
+      setAccount(await signUp(username, password, invitation))
       navigate('/')
     })
   }
 
-  const toSignIn = (
-    <button
-      type="button"
-      className="link-btn"
-      onClick={() => navigate('/signin')}
-    >
-      I have an account
-    </button>
-  )
-  if (!asked) return <div className="card placeholder-card" aria-busy="true" />
-  if (info?.signupClosed)
-    return (
-      <section className="card stack enter">
-        <Hero
-          icon={<UserIcon />}
-          title="Create an account"
-          text="This server is not taking new accounts."
-          tone="muted"
-        />
-        {toSignIn}
-      </section>
-    )
   return (
     <section className="card stack enter">
       <Hero icon={<UserIcon />} title="Create an account" />
@@ -101,7 +114,7 @@ export default function SignUpPage() {
           you shared keep working.
         </p>
       </form>
-      {toSignIn}
+      <ToSignIn />
     </section>
   )
 }

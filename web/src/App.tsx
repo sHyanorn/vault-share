@@ -5,6 +5,7 @@ import AccountPage from './pages/AccountPage.tsx'
 import DeletePage from './pages/DeletePage.tsx'
 import DownloadPage from './pages/DownloadPage.tsx'
 import FilesPage from './pages/FilesPage.tsx'
+import InvitePage from './pages/InvitePage.tsx'
 import SignInPage from './pages/SignInPage.tsx'
 import SignUpPage from './pages/SignUpPage.tsx'
 import UploadPage from './pages/UploadPage.tsx'
@@ -165,8 +166,11 @@ function Page({ path }: { path: string }) {
   if (isDownloadPath(path)) return <DownloadPage />
   if (isDeletePath(path)) return <DeletePage />
   const gated = path === '/files' || path === '/account'
-  if ((gated || accountPage) && state.status === 'loading')
+  const invited = path === '/invite'
+  if ((gated || accountPage || invited) && state.status === 'loading')
     return <div className="card placeholder-card" aria-busy="true" />
+  // Also for who is signed in: the new account takes the old one's place.
+  if (invited) return <InvitePage />
   // A sign-in form would say that this browser is signed out.
   if ((gated || accountPage) && state.status === 'unchecked') return null
   if (path === '/signin') return account ? null : <SignInPage then="/" />
