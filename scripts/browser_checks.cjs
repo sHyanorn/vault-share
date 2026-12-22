@@ -139,6 +139,20 @@ function deriveKeys(secret) {
   return { fileKey: key('file'), metaKey: key('meta'), authKey: key('auth') }
 }
 
+// The checks share the client's create budget with the tests that ran before
+// them. It refills one file in 6 s, so a refused create is sent again.
+async function createLink(page, done) {
+  await page.getByRole('button', { name: 'Create link' }).click()
+  const spent = page.getByText(/^Too many uploads from your network/)
+  for (;;) {
+    await page.getByText(done).or(spent).waitFor({ timeout: 60_000 })
+    if (!(await spent.isVisible())) return
+    await page.waitForTimeout(6_500)
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await spent.waitFor({ state: 'hidden' })
+  }
+}
+
 async function upload(page, name, content, password) {
   await page.goto(base + '/')
   await page.setInputFiles('input[type=file]', { name, mimeType: 'text/html', buffer: content })
@@ -146,8 +160,7 @@ async function upload(page, name, content, password) {
     await page.getByRole('button', { name: 'Add a password' }).click()
     await page.getByLabel('Password').fill(password)
   }
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await page.getByText('Your link is ready').waitFor({ timeout: 60_000 })
+  await createLink(page, 'Your link is ready')
   return page.locator('.share-link code').first().textContent()
 }
 
@@ -401,8 +414,7 @@ async function checkAccount(browser) {
   await page.getByRole('button', { name: 'Create account' }).click()
   await page.getByRole('link', { name: username }).waitFor({ timeout: 60_000 })
   await page.setInputFiles('input[type=file]', { name: 'ledger.txt', mimeType: 'text/plain', buffer: crypto.randomBytes(3000) })
-  await page.getByRole('button', { name: 'Create link' }).click()
-  await page.getByText('Saved to My files').waitFor({ timeout: 60_000 })
+  await createLink(page, 'Saved to My files')
   const link = await page.locator('.share-link code').first().textContent()
   const shareSecret = Buffer.from(new URL(link).hash.slice(1), 'base64url')
   // A fresh load: the account opens again from what this browser kept.

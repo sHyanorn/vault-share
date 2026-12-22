@@ -101,6 +101,13 @@ async function createLink(
   return { link: link!, deleteLink: deleteLink! }
 }
 
+/** Deletes the share that page has just made, so no test leaves a file. */
+async function deleteShared(page: Page) {
+  await page.getByRole('button', { name: 'Delete file' }).click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText('The link no longer works.')).toBeVisible()
+}
+
 /**
  * Shares the chosen file and waits for outcome. Every test is the same client
  * to the create budget, which refills one file in 6 s, so a refused create is
@@ -454,6 +461,7 @@ test('a failed upload deletes its record before the next try', async ({
     'POST ',
     `PUT ${second}`,
   ])
+  await deleteShared(page)
 })
 
 /** Starts the download and waits until a part of it has arrived. */
@@ -572,6 +580,7 @@ test('the browser asks before a tab with a transfer under way closes', async ({
   await downloadPart(visit)
   expect(await asks(visit)).toBe(true)
   await visit.close()
+  await deleteShared(page)
   // Nothing under way, nothing to ask.
   expect(await asks(page)).toBe(false)
 })
