@@ -78,6 +78,7 @@ Issues found during development, how they were found and how they were fixed. Th
 | F72 | 2026-11-22 | Low | Code review | A session check that fails at page load shows the browser as signed out, while the session and the stored account key stay | Fixed |
 | F73 | 2026-11-22 | Low | Code review | A stored account key that the session does not open is removed without ending the session | Fixed |
 | F74 | 2026-12-20 | Low | Comparison with other file-sharing servers | A client that sent its upload again after each cut kept a pending share and its quota charge until the share expired | Fixed |
+| F75 | 2026-12-22 | Low | Review of the invitations | A link whose # arrived as %23 left its key in Caddy's error log while vaultd was down | Fixed |
 
 ## F1 Orphaned ciphertext blobs (High)
 - Impact: the upload handler published the blob before marking the record. When the record had been deleted or purged meanwhile, the blob stayed on disk with no record pointing to it, outside every cleanup rule. Each repetition leaked up to the file size limit, invisible to the database and to any future quota.
@@ -380,3 +381,7 @@ Issues found during development, how they were found and how they were fixed. Th
 ## F74 A pending share kept until it expired (Low)
 - Impact: vaultd took an upload at any time before the share expired, and the purge skips a record whose upload holds its claim. A client that sent the content slowly, and again at once after each cut, kept a pending record and its charge against the storage quota until the share expired, up to seven days, where D021 meant an hour; a 7-day share whose upload started 6 days after the create got 204. The charge counts against the 4 GiB a client may store a day, and at most 20 uploads run at once, so the reach is one client's own quota held longer
 - Fix: an upload that starts an hour or more after the create gets the 404 the purge would have left, so a pending record lasts at most that hour and the 3 hours a transfer may run (D021, 6c3d8e1). The web client sends the content right after the create, so it is unaffected. A test requires 404 for an upload 6 days after the create of a 7-day share, where main gave 204
+
+## F75 Keys in Caddy's error log through an encoded # (Low)
+- Impact: some mail programs send the `#` of a link on as `%23`, which puts the key of a share link, or the token of an invitation, into the path. F65 kept it out of vaultd's log. A request that fails at Caddy, such as a 502 while vaultd is down, still went to Caddy's error log with the whole path, and with its Referer, where the browser's next request repeats it. Whoever reads `docker compose logs caddy` could open the share, or use the invitation, once vaultd was back. The share link's part is older than the invitations
+- Fix: the Caddyfile ends a logged URI at its first escaped character, as vaultd does, replaces the download token as before (F68) and leaves out the Referer. A CI step stops vaultd, requests content with a token, a share link and an invitation, each with itself as the Referer, and requires the three 502 entries and the secret nowhere in the log. With the filter of F68 alone the log held the key

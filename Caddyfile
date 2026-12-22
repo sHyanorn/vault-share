@@ -10,12 +10,13 @@
 	# The container's filesystem is read-only; nothing to install the local root into.
 	skip_install_trust
 	# A request that fails here, such as a 502 while vaultd is down, goes to
-	# the error log with its URI; download tokens travel in the query (F68).
+	# the error log with its URI and its Referer. Download tokens travel in
+	# the query (F68), and a link whose # arrived as %23 has its key in the
+	# path (F75). A log with an output of its own needs the same filter.
 	log default {
 		format filter {
-			request>uri query {
-				replace token REDACTED
-			}
+			request>uri regexp "(%).*|([?&]token=)[^&]*" "${1}${2}REDACTED"
+			request>headers>Referer delete
 		}
 	}
 	servers {
