@@ -8,6 +8,7 @@ import {
   createFile,
   deleteFile,
   downloadContent,
+  serverInfo,
   getMeta,
   streamContent,
 } from './api.ts'
@@ -139,6 +140,32 @@ async function withoutWaiting<T>(promise: Promise<T>): Promise<T> {
   return promise
 }
 
+describe('serverInfo', () => {
+  it('reads the file limit with a session and without one', async () => {
+    const info = { max_file_bytes: 5_000 }
+    for (const answer of [
+      respond(200, {
+        username: 'alice',
+        device_key: 'k',
+        totp: false,
+        ...info,
+      }),
+      respond(401, {
+        error: { code: 'unauthenticated', message: '' },
+        ...info,
+      }),
+    ]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer))
+      expect(await serverInfo()).toEqual({ maxFileBytes: 5_000 })
+    }
+  })
+
+  it('fails on an answer without it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond(429, {})))
+    await expect(serverInfo()).rejects.toThrow()
+  })
+})
+
 describe('downloadContent after a network error', () => {
   beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout'] }))
   afterEach(() => void vi.useRealTimers())
@@ -227,6 +254,77 @@ describe('downloadContent after a network error', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(3)
     }
+  })
+})
+
+describe('a download whose connection drops', () => {
+  beforeEach(
+    () => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }),
+  )
+  afterEach(() => void vi.useRealTimers())
+
+  it('waits from the failure on', async () => {
+    const bytes = randomBytes(1000)
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
+        .mockResolvedValueOnce(new Response(bytes.slice(400), { status: 206 })),
+    )
+    const onWaiting = vi.fn()
+    const body = await downloadContent('x', 'tok', onWaiting)
+    const reader = body.getReader()
+    await reader.read()
+    const rest = reader.read()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onWaiting.mock.calls).toEqual([[false], [true]])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await rest).value).toEqual(bytes.slice(400))
+    expect(onWaiting).toHaveBeenLastCalledWith(false)
+  })
+
+  // No error reaches the page when a phone leaves its network: the bytes
+  // only stop. The server ends such a transfer after a minute (D014).
+  it('waits after 5 silent seconds and asks again after a minute', async () => {
+    const bytes = randomBytes(1000)
+    const signals: (AbortSignal | null | undefined)[] = []
+    let sent = false
+    const silent = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return new Promise(() => {})
+        sent = true
+        controller.enqueue(bytes.slice(0, 400))
+      },
+    })
+    const answers = [
+      new Response(silent),
+      new Response(bytes.slice(400), { status: 206 }),
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        signals.push(init.signal)
+        return answers.shift()
+      }),
+    )
+    const onWaiting = vi.fn()
+    const body = await downloadContent('x', 'tok', onWaiting)
+    const reader = body.getReader()
+    await reader.read()
+    const rest = reader.read()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(onWaiting).not.toHaveBeenCalledWith(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(onWaiting).toHaveBeenLastCalledWith(true)
+    await vi.advanceTimersByTimeAsync(54_999)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1001)
+    expect(signals[0]?.aborted).toBe(true)
+    expect((await rest).value).toEqual(bytes.slice(400))
+    expect(vi.mocked(fetch).mock.calls[1]![1]!.headers).toEqual({
+      Range: 'bytes=400-',
+    })
   })
 })
 

@@ -51,10 +51,14 @@ export interface NewShare {
   linkKey: Uint8Array<ArrayBuffer>
 }
 
+/** A download waits while its connection is down and then goes on (D014). */
 export interface Progress {
-  phase: 'encrypting' | 'uploading' | 'decrypting'
+  phase: 'encrypting' | 'uploading' | 'decrypting' | 'waiting'
   fraction: number
 }
+
+/** A chosen file was moved, changed or deleted since, or is a folder. */
+export class UnreadableFileError extends Error {}
 
 export interface Share {
   id: string
@@ -100,35 +104,41 @@ export async function uploadFile(
 
   const uploading = (fraction: number) =>
     onProgress({ phase: 'uploading', fraction })
-  const streamed =
-    api.canStreamUploads() &&
-    (await api.streamContent(
-      created.id,
-      encryptStream(file.stream(), keys.fileKey),
-      size,
-      created.owner_token,
-      uploading,
-    ))
-  if (!streamed) {
-    const counted = file
-      .stream()
-      .pipeThrough(
+  let unreadable = false
+  const read = () => watched(file.stream(), () => (unreadable = true))
+  try {
+    const streamed =
+      api.canStreamUploads() &&
+      (await api.streamContent(
+        created.id,
+        encryptStream(read(), keys.fileKey),
+        size,
+        created.owner_token,
+        uploading,
+      ))
+    if (!streamed && !unreadable) {
+      const counted = read().pipeThrough(
         counter(file.size, (fraction) =>
           onProgress({ phase: 'encrypting', fraction }),
         ),
       )
-    // The browser streams the Blob into its own storage as records are sealed.
-    const ciphertext = await new Response(
-      encryptStream(counted, keys.fileKey),
-      { headers: { 'Content-Type': 'application/octet-stream' } },
-    ).blob()
-    await api.uploadContent(
-      created.id,
-      ciphertext,
-      created.owner_token,
-      uploading,
-    )
+      // The browser streams the Blob into its own storage as records are sealed.
+      const ciphertext = await new Response(
+        encryptStream(counted, keys.fileKey),
+        { headers: { 'Content-Type': 'application/octet-stream' } },
+      ).blob()
+      await api.uploadContent(
+        created.id,
+        ciphertext,
+        created.owner_token,
+        uploading,
+      )
+    }
+  } catch (error) {
+    if (!unreadable) throw error
   }
+  // fetch and Response report a body that fails to read as a network error.
+  if (unreadable) throw new UnreadableFileError()
   const origin = window.location.origin
   return {
     id: created.id,
@@ -201,6 +211,9 @@ export async function downloadShare(
 ): Promise<void> {
   let body: ReadableStream<Uint8Array>
   let token: string
+  let phase: Progress['phase'] = 'decrypting'
+  let arrived = 0
+  const report = () => onProgress({ phase, fraction: arrived })
   try {
     const meta = await api.getMeta(info.id) // a fresh challenge
     const signature = await signChallenge(
@@ -214,18 +227,46 @@ export async function downloadShare(
     )
     onGranted(granted.downloads_left)
     token = granted.token
-    body = await api.downloadContent(info.id, token)
+    body = await api.downloadContent(info.id, token, (waiting) => {
+      phase = waiting ? 'waiting' : 'decrypting'
+      if (waiting) report()
+    })
   } catch (error) {
     await sink.discard().catch(() => {})
     throw error
   }
   const counted = body.pipeThrough(
-    counter(info.ciphertextSize, (fraction) =>
-      onProgress({ phase: 'decrypting', fraction }),
-    ),
+    counter(info.ciphertextSize, (fraction) => {
+      arrived = fraction
+      report()
+    }),
   )
   await sink.consume(decryptStream(counted, info.keys.fileKey))
   await api.confirmDownload(info.id, token).catch(() => {})
+}
+
+/** Passes stream on and calls onFailure when it fails to read. */
+function watched(
+  stream: ReadableStream<Uint8Array>,
+  onFailure: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = stream.getReader()
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) controller.close()
+          else controller.enqueue(value)
+        } catch (error) {
+          onFailure()
+          controller.error(error)
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  )
 }
 
 function counter(total: number, onFraction: (fraction: number) => void) {

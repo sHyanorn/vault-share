@@ -1,4 +1,6 @@
 import { ApiError } from '../http.ts'
+import { formatWait } from '../share/format.ts'
+import { UnreadableFileError } from '../share/share.ts'
 
 /**
  * What the user was doing when a request failed. A stream is a download the
@@ -28,8 +30,8 @@ const byCode: Record<Task, Record<string, string>> = {
   },
   upload: {
     too_large: 'This file is larger than the limit.',
-    capacity: 'The service is full right now. Try again later.',
-    rate_limited: 'Too many uploads from your network. Try again later.',
+    capacity:
+      'The service is full right now. Try a smaller file, or try again later.',
     stalled:
       'Less than 64 KiB reached the server in a minute, so the upload stopped. Nothing was shared.',
     time_limit:
@@ -57,6 +59,10 @@ export function describeError(error: unknown, task: Task): string {
         return 'Could not check the password on this device.'
       return 'Something went wrong. Try again.'
     case 'upload':
+      if (error instanceof ApiError && error.code === 'rate_limited')
+        return `Too many uploads from your network. Try again ${error.retryAfter ? `in ${formatWait(error.retryAfter)}` : 'later'}.`
+      if (error instanceof UnreadableFileError)
+        return 'The file could not be read. It may have been moved, changed or deleted. Nothing was shared.'
       return 'Something went wrong. Nothing was shared.'
     case 'download':
       if (error instanceof ApiError) return unreachable
