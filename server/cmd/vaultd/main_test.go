@@ -32,8 +32,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// startVaultd runs vaultd over dir in a process of its own and returns it
-// with its address once it answers.
+// vaultdCommand is vaultd over dir on addr in a process of its own.
+func vaultdCommand(dir, addr string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "RUN_VAULTD=1", "VAULT_DATA_DIR="+dir, "VAULT_LISTEN_ADDR="+addr, "VAULT_BASE_URL=http://"+addr)
+	return cmd
+}
+
+// startVaultd starts vaultd over dir on a free port and returns it with its
+// address once it answers.
 func startVaultd(t *testing.T, dir string) (*exec.Cmd, string) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -42,8 +49,7 @@ func startVaultd(t *testing.T, dir string) (*exec.Cmd, string) {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "RUN_VAULTD=1", "VAULT_DATA_DIR="+dir, "VAULT_LISTEN_ADDR="+addr, "VAULT_BASE_URL=http://"+addr)
+	cmd := vaultdCommand(dir, addr)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +135,49 @@ func TestAStartDropsTheUploadsTheLastOneLeft(t *testing.T) {
 	if names, n := partial(); n != 0 {
 		t.Errorf("after the restart %v still hold %d bytes", names, n)
 	}
+}
+
+// A partial upload may belong to a vaultd that runs over the same directory,
+// so a start that is refused must not have touched it.
+func TestARefusedStartKeepsPartialUploads(t *testing.T) {
+	setUp := func(t *testing.T) (dir, partial string) {
+		dir = t.TempDir()
+		tmp := filepath.Join(dir, "blobs", "tmp")
+		if err := os.MkdirAll(tmp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		partial = filepath.Join(tmp, "upload-x")
+		if err := os.WriteFile(partial, []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir, partial
+	}
+	refused := func(t *testing.T, dir, addr, partial, want string) {
+		t.Helper()
+		out, err := vaultdCommand(dir, addr).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), want) {
+			t.Errorf("start: %v, want a refusal with %q: %s", err, want, out)
+		}
+		if _, err := os.Stat(partial); err != nil {
+			t.Errorf("the refused start took the partial upload with it: %v", err)
+		}
+	}
+	t.Run("port taken", func(t *testing.T) {
+		dir, partial := setUp(t)
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		refused(t, dir, l.Addr().String(), partial, "address already in use")
+	})
+	t.Run("database missing", func(t *testing.T) {
+		dir, partial := setUp(t)
+		if err := os.WriteFile(filepath.Join(dir, "blobs", storedID), []byte("abc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, dir, "127.0.0.1:0", partial, "Restore the database")
+	})
 }
 
 const storedID = "AAAAAAAAAAAAAAAAAAAAAA"
