@@ -398,6 +398,8 @@ jobs:
           session=$(curl --silent --show-error --cacert root.crt --retry 10 --retry-delay 2 --retry-all-errors "$SITE/api/v1/session")
           echo "$session"
           test "$(echo "$session" | jq -r '"\(.uploads) \(.signup) \(.max_file_bytes)"')" = 'accounts closed 5000000000'
+          # The new container's vaultd got the data directory at its first start.
+          test "$(docker inspect --format '{{.RestartCount}}' "$(docker compose ps --quiet vaultd)")" = 0
           account=$(jq -n '{username: "late", salt: ("A" * 22), auth: ("A" * 43), sealed_key: ("A" * 80)}' \
             | curl --silent --show-error --cacert root.crt --json @- "$SITE/api/v1/account")
           echo "$account"
