@@ -3,10 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +21,115 @@ import (
 	"github.com/sHyanorn/vault-share/server/internal/blob"
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
+
+// TestMain runs vaultd itself in the processes that startVaultd starts from
+// this test binary.
+func TestMain(m *testing.M) {
+	if os.Getenv("RUN_VAULTD") != "" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// startVaultd runs vaultd over dir in a process of its own and returns it
+// with its address once it answers.
+func startVaultd(t *testing.T, dir string) (*exec.Cmd, string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "RUN_VAULTD=1", "VAULT_DATA_DIR="+dir, "VAULT_LISTEN_ADDR="+addr, "VAULT_BASE_URL=http://"+addr)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	for range 200 {
+		if resp, err := http.Get("http://" + addr + "/healthz"); err == nil {
+			resp.Body.Close()
+			return cmd, addr
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("vaultd does not answer")
+	return nil, ""
+}
+
+// What an upload had written when vaultd stopped is written by nobody any
+// more. Left there, it would count as room for new uploads for an hour, on a
+// disk that it fills.
+func TestAStartDropsTheUploadsTheLastOneLeft(t *testing.T) {
+	const size, sent = 8 << 20, 4 << 20
+	dir := t.TempDir()
+	partial := func() (names []string, bytes int64) {
+		entries, err := os.ReadDir(filepath.Join(dir, "blobs", "tmp"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil {
+				names, bytes = append(names, entry.Name()), bytes+info.Size()
+			}
+		}
+		return names, bytes
+	}
+
+	vaultd, addr := startVaultd(t, dir)
+	b64 := base64.RawURLEncoding.EncodeToString
+	body := fmt.Sprintf(`{"size":%d,"meta":%q,"auth_key":%q,"expires_in":3600,"max_downloads":1}`,
+		size, b64(make([]byte, 64)), b64(make([]byte, 32)))
+	resp, err := http.Post("http://"+addr+"/api/v1/files", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var created struct {
+		Owner string `json:"owner_token"`
+		URL   string `json:"upload_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %v", resp.StatusCode, err)
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n", created.URL, addr, created.Owner, size)
+	if _, err := conn.Write(make([]byte, sent)); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if _, n := partial(); n == sent {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := vaultd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = vaultd.Wait()
+
+	// Another command that opens the directory leaves it alone: vaultd may
+	// be running.
+	if _, err := blob.NewDisk(filepath.Join(dir, "blobs")); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := partial(); n != sent {
+		t.Fatalf("%d bytes left by the stopped upload, want %d", n, sent)
+	}
+	startVaultd(t, dir)
+	if names, n := partial(); n != 0 {
+		t.Errorf("after the restart %v still hold %d bytes", names, n)
+	}
+}
 
 const storedID = "AAAAAAAAAAAAAAAAAAAAAA"
 
