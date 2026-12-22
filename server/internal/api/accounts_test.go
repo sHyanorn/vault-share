@@ -852,10 +852,10 @@ func TestSignOutFinishesAfterHangUp(t *testing.T) {
 // about the session, with one and without.
 func TestSessionAnswersDescribeTheServer(t *testing.T) {
 	for _, tc := range []struct {
-		accountsOnly bool
-		uploads      string
-	}{{false, "open"}, {true, "accounts"}} {
-		e := newEnvWith(t, func(o *Options) { o.AccountUploads = tc.accountsOnly })
+		accountsOnly, closed bool
+		uploads, signup      string
+	}{{false, false, "open", "open"}, {true, false, "accounts", "open"}, {true, true, "accounts", "closed"}} {
+		e := newEnvWith(t, func(o *Options) { o.AccountUploads, o.SignupClosed = tc.accountsOnly, tc.closed })
 		b := e.browser()
 		for _, want := range []int{http.StatusUnauthorized, http.StatusOK} {
 			status, body := b.send(http.MethodGet, "/api/v1/session", nil, nil)
@@ -863,11 +863,14 @@ func TestSessionAnswersDescribeTheServer(t *testing.T) {
 			if err := json.Unmarshal(body, &got); err != nil {
 				t.Fatal(err)
 			}
-			if status != want || got != (serverInfo{MaxFileBytes: maxTestFileBytes, Uploads: tc.uploads}) {
-				t.Errorf("GET /session: %d %s, want %d with max_file_bytes %d and uploads %s", status, body, want, maxTestFileBytes, tc.uploads)
+			if status != want || got != (serverInfo{MaxFileBytes: maxTestFileBytes, Uploads: tc.uploads, Signup: tc.signup}) {
+				t.Errorf("GET /session: %d %s, want %d with max_file_bytes %d, uploads %s and signup %s", status, body, want, maxTestFileBytes, tc.uploads, tc.signup)
 			}
 			if want == http.StatusUnauthorized && errorCode(body) != "unauthenticated" {
 				t.Errorf("without a session: %s", body)
+			}
+			if tc.closed {
+				break // no account, and so no session, to go on with
 			}
 			b.signup(newCreds("alice"))
 		}

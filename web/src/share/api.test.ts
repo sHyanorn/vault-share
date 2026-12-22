@@ -142,7 +142,11 @@ async function withoutWaiting<T>(promise: Promise<T>): Promise<T> {
 
 describe('serverInfo', () => {
   it('reads what the server takes with a session and without one', async () => {
-    const info = { max_file_bytes: 5_000, uploads: 'accounts' }
+    const info = {
+      max_file_bytes: 5_000,
+      uploads: 'accounts',
+      signup: 'closed',
+    }
     for (const answer of [
       respond(200, {
         username: 'alice',
@@ -159,6 +163,7 @@ describe('serverInfo', () => {
       expect(await serverInfo()).toEqual({
         maxFileBytes: 5_000,
         accountUploads: true,
+        signupClosed: true,
       })
     }
   })

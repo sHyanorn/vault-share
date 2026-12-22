@@ -256,12 +256,12 @@ test('that sign-out stays pending until the server confirms it', async () => {
   expect(await sessionStatus(page)).toBe(401)
 })
 
-/** Has the server's answers about the session say that uploads need an account. */
-function accountsOnly(context: BrowserContext) {
+/** Has the server's answers about the session carry other settings. */
+function withSettings(context: BrowserContext, settings: object) {
   return context.route(session, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback()
     const response = await route.fetch()
-    const json = { ...(await response.json()), uploads: 'accounts' }
+    const json = { ...(await response.json()), ...settings }
     await route.fulfill({ response, json })
   })
 }
@@ -272,7 +272,7 @@ test('where uploads need an account a visitor is asked to sign in', async ({
   browser,
 }) => {
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true })
-  await accountsOnly(visitor)
+  await withSettings(visitor, { uploads: 'accounts' })
   const visit = await visitor.newPage()
   await visit.goto('/')
   await expect(visit.getByText(needsAccount)).toBeVisible()
@@ -283,7 +283,7 @@ test('where uploads need an account a visitor is asked to sign in', async ({
 
 test('a session that ends before the upload keeps the chosen file', async () => {
   await signedIn(page)
-  await accountsOnly(context)
+  await withSettings(context, { uploads: 'accounts' })
   await page.goto('/')
   await expect(page.getByText('Choose files')).toBeVisible()
   await page.setInputFiles('input[type=file]', {
@@ -308,4 +308,25 @@ test('a session that ends before the upload keeps the chosen file', async () => 
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(page.getByText('The link no longer works.')).toBeVisible()
   await context.unroute(session)
+})
+
+test('a server that takes no new accounts offers none', async ({ browser }) => {
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true })
+  const visit = await visitor.newPage()
+  const offer = visit.getByRole('button', { name: 'Create an account' })
+  await visit.goto('/signin')
+  await expect(offer).toBeVisible()
+
+  await withSettings(visitor, { signup: 'closed' })
+  await visit.goto('/signin')
+  await expect(visit.getByLabel('Username')).toBeVisible()
+  await expect(offer).toHaveCount(0)
+  await visit.goto('/signup')
+  await expect(
+    visit.getByText('This server is not taking new accounts.'),
+  ).toBeVisible()
+  await expect(visit.getByLabel('Username')).toHaveCount(0)
+  await visit.getByRole('button', { name: 'I have an account' }).click()
+  await expect(visit.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await visitor.close()
 })

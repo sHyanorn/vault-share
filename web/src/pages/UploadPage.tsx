@@ -14,7 +14,6 @@ import {
   passwordTooShort,
 } from '../crypto/index.ts'
 import { ApiError } from '../http.ts'
-import { serverInfo } from '../share/api.ts'
 import { formatBytes, formatExpiry } from '../share/format.ts'
 import {
   deleteShare,
@@ -32,6 +31,7 @@ import { describeError } from '../ui/errors.ts'
 import { useLeaveWarning } from '../ui/leave.ts'
 import { CheckIcon, FileIcon, LinkOffIcon, UploadIcon } from '../ui/icons.tsx'
 import { Link } from '../ui/RouterProvider.tsx'
+import { useServerInfo } from '../ui/server.ts'
 import SignInPage from './SignInPage.tsx'
 
 type Phase =
@@ -49,12 +49,12 @@ const expiryOptions: { value: ExpiresIn; label: string }[] = [
 
 export default function UploadPage() {
   const [upload, setUpload] = useState<Upload | null>(null)
-  /** False until the server has said what it takes, or has taken too long. */
-  const [asked, setAsked] = useState(false)
+  const { info, asked } = useServerInfo()
   /** The server's limit in bytes, once it is known. */
-  const [limit, setLimit] = useState<number | null>(null)
-  /** Whether the server lets only signed-in users upload. */
-  const [accountUploads, setAccountUploads] = useState(false)
+  const limit = info?.maxFileBytes ?? null
+  /** Whether the server refused an upload for want of a session. */
+  const [sessionEnded, setSessionEnded] = useState(false)
+  const accountUploads = sessionEnded || (info?.accountUploads ?? false)
   /** Why the files last chosen cannot be shared. */
   const [refusal, setRefusal] = useState<string | null>(null)
   /** Whether the files of a dropped folder are being listed. */
@@ -71,19 +71,6 @@ export default function UploadPage() {
   const shortPassword = Boolean(password) && passwordTooShort(password!)
 
   useLeaveWarning(phase.kind === 'working')
-
-  useEffect(() => {
-    // Without an answer the server still refuses what it does not take.
-    serverInfo()
-      .then((info) => {
-        setLimit(info.maxFileBytes)
-        setAccountUploads(info.accountUploads)
-      })
-      .catch(() => {})
-      .finally(() => setAsked(true))
-    const late = setTimeout(() => setAsked(true), 1000)
-    return () => clearTimeout(late)
-  }, [])
 
   /**
    * A folder or several files go up as one zip, shown here by its name and
@@ -161,7 +148,7 @@ export default function UploadPage() {
       if (error instanceof ApiError && error.code === 'unauthenticated') {
         // The session ended since the file was chosen. The form waits behind
         // the sign-in as it was.
-        setAccountUploads(true)
+        setSessionEnded(true)
         setPhase({ kind: 'pick' })
       } else {
         setPhase({ kind: 'error', message: describeError(error, 'upload') })
