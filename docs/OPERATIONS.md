@@ -84,7 +84,7 @@ A restore takes the instance back to the moment of the backup:
 
 - The database cannot tell which of its shares were burned or deleted since the backup. Without the update, each of them whose content is still stored is served again, with the download count it had then. With it, every link shared before the restore stops working, and cleanup removes the files.
 - A file uploaded since the backup has no record. Its content is deleted as leftover from an hour after the start, at most 100 objects an hour, and each sweep that finds more logs a warning.
-- Sessions and accounts are those of the backup.
+- Sessions, accounts and invitations are those of the backup: an account removed since is there again, and an invitation used since is open again. `vaultd accounts` lists both.
 
 ## Startup refusals
 
@@ -117,19 +117,28 @@ Without accounts in the database, a missing `account.key` is created as on a fir
 
 ## Who may upload
 
-Sharing needs no account, so closing sign-ups alone stops no upload.
+Sharing needs no account, so closing sign-ups alone stops no upload. A recipient never needs an account.
 
 | `VAULT_UPLOADS` | `VAULT_SIGNUP` | Who can upload |
 |---|---|---|
 | `open` (default) | `open` (default) or `closed` | Everyone who can open the page |
 | `accounts` | `open` | Everyone who signs up |
-| `accounts` | `closed` | The accounts there are |
+| `accounts` | `closed` | The accounts you invite |
 
-A recipient never needs an account.
+Three commands decide who has an account. They work beside the running server:
 
-**The first account.** vaultd has no command that creates one. Start with sign-ups open, open the page and create your account and those of the people who should have one. Then set `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d` again. Until then anyone who reaches the server can sign up too, and vaultd has no way to remove another person's account. Do it right after the first start: the certificate puts the name into public logs, which are searched within minutes. Better still, let the firewall in front of the server admit only your own address to port 443 until sign-ups are closed; port 80 must stay open, since Let's Encrypt checks the name there. To add someone later, open sign-ups again in the same way.
+```bash
+docker compose exec vaultd /vaultd invite         # print a link that makes one account, once
+docker compose exec vaultd /vaultd accounts       # list the accounts and the open invitations
+docker compose exec vaultd /vaultd remove NAME    # end an account, or an open invitation (invite:N)
+```
 
-One address can create five accounts an hour, and an attempt refused by the server counts too. After that the page names the wait, up to 12 minutes for each further account.
+With the server stopped, put `docker compose run --rm vaultd` in place of `docker compose exec vaultd /vaultd`. Outside Docker, run `vaultd invite` as the user and with the settings of the server. After an upgrade the new server must have started once.
+
+- **Invite.** The link works for 72 hours, or for what `-expires` says (`-expires 24h`, at most `720h`). Opening it uses nothing up; the account does. Whoever has the link first can take it, so send it as you would a password. When a colleague finds it used up, look for the stranger in `accounts` and remove them. The link alone goes to standard output, for scripts.
+- **Accounts.** The last sign-in comes from the audit log, which goes back 30 days.
+- **Remove.** It asks nothing. The account's sessions end at once and its links stop working; cleanup deletes the files within a minute. A download already granted finishes. An upload that is running goes on to its end, at most 3 hours, and is then refused. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
+- **Limits.** An address can sign up five times an hour, refused attempts included. Each invitation has these five for itself, so colleagues behind one address do not wait for each other.
 
 ## IPv6
 
@@ -137,7 +146,7 @@ Give the domain an A record only. The Compose network is IPv4 only, so Docker pa
 
 ## Account cap
 
-When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` accounts (10,000 by default). Raise `VAULT_MAX_ACCOUNTS` and restart vaultd. Accounts never expire, and vaultd provides no way to delete an account other than its owner's own deletion.
+When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` accounts (10,000 by default). Raise `VAULT_MAX_ACCOUNTS` and restart vaultd. Accounts never expire; [`vaultd remove`](#who-may-upload) ends one.
 
 ## Health check
 

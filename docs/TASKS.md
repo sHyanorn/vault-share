@@ -83,3 +83,4 @@
 - [x] Uploads for accounts only (D047)
 - [x] Folders shared as one zip (D041)
 - [x] Server setup in the README, run in CI
+- [x] Invitations, and commands that list and remove accounts (D049)

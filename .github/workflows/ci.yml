@@ -288,6 +288,15 @@ jobs:
           cat "$RUNNER_TEMP/e2e.sh"
           grep -q '^npm run e2e' "$RUNNER_TEMP/e2e.sh"
           (cd web && bash -e "$RUNNER_TEMP/e2e.sh")
+      # The link's token must reach neither a log nor the data directory.
+      - name: An invitation makes one account in the browser
+        run: |
+          link=$(docker compose exec vaultd /vaultd invite)
+          (cd web && E2E_INVITATION=$link npx playwright test -g 'an invitation makes one account')
+          docker compose logs > stack.log
+          docker compose cp vaultd:/data data
+          grep -q '"path":"/api/v1/account/invitation"' stack.log
+          if grep -rF -e "${link#*#}" stack.log data; then exit 1; fi
       - name: Browser security checks
         run: NODE_PATH="$PWD/web/node_modules" node scripts/browser_checks.cjs https://localhost:8443
       # Last: its rate-limit check spends the client's create budget.
@@ -361,7 +370,7 @@ jobs:
         run: docker compose down --volumes
   # The commands of "Put it on a server", read from README.md, run with a
   # domain that Caddy signs with its own CA, on the ports of compose.ci.yaml.
-  # Their git clone takes this checkout, and compose waits for the containers.
+  # Their git clone takes this checkout.
   deploy:
     runs-on: ubuntu-latest
     env:
@@ -374,36 +383,38 @@ jobs:
         run: |
           git config --global url."$PWD".insteadOf https://github.com/sHyanorn/vault-share
           echo '127.0.0.1 share.internal' | sudo tee -a /etc/hosts
-          # Block n of the section, with the domain and the wait put in.
-          block() {
-            awk -v n="$1" '/^## / { s = /^## Put it on a server$/ } s && /^```/ { b++; next } s && b == 2 * n - 1' README.md \
-              | sed 's/share\.example\.com/share.internal/; /^docker compose up/s/$/ --wait/'
-          }
-          block 1 > "$RUNNER_TEMP/deploy.sh"
-          block 2 > "$RUNNER_TEMP/close.sh"
-          cat "$RUNNER_TEMP/deploy.sh" "$RUNNER_TEMP/close.sh"
+          awk '/^## / { s = /^## Put it on a server$/ } s && /^```/ { if (b) exit; b = 1; next } b' README.md \
+            | sed 's/share\.example\.com/share.internal/' > "$RUNNER_TEMP/deploy.sh"
+          cat "$RUNNER_TEMP/deploy.sh"
           grep -q '^VAULT_DOMAIN=share.internal$' "$RUNNER_TEMP/deploy.sh"
-          grep -q '^echo VAULT_SIGNUP=closed' "$RUNNER_TEMP/close.sh"
           mkdir "$RUNNER_TEMP/server"
-          (cd "$RUNNER_TEMP/server" && bash -e "$RUNNER_TEMP/deploy.sh")
+          (cd "$RUNNER_TEMP/server" && bash -e "$RUNNER_TEMP/deploy.sh") | tee deploy.log
+          link=$(grep -x 'https://share.internal/invite#[A-Za-z0-9_-]\{22\}' deploy.log)
+          echo "INVITATION=${link#*#}" >> "$GITHUB_ENV"
           curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors "$SITE/healthz"
           docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
-      - name: Only an account uploads, and everyone downloads
-        run: python3 scripts/blackbox.py "$SITE" --cafile root.crt --remote --only accounts-only
-      # The section's second block closes sign-ups; the settings of the first
-      # must still hold.
-      - name: Close sign-ups with the README's commands
+      - name: Only the invited account uploads, and everyone downloads
         run: |
-          (cd "$RUNNER_TEMP/server/vault-share" && bash -e "$RUNNER_TEMP/close.sh")
-          session=$(curl --silent --show-error --cacert root.crt --retry 10 --retry-delay 2 --retry-all-errors "$SITE/api/v1/session")
+          session=$(curl --silent --show-error --cacert root.crt "$SITE/api/v1/session")
           echo "$session"
           test "$(echo "$session" | jq -r '"\(.uploads) \(.signup) \(.max_file_bytes)"')" = 'accounts closed 5000000000'
-          # The new container's vaultd got the data directory at its first start.
+          python3 scripts/blackbox.py "$SITE" --cafile root.crt --remote --invitation "$INVITATION" \
+            --only invitation --only accounts-only
+      # Beside the running server and with it stopped, as docs/OPERATIONS.md
+      # has them. A new container's vaultd gets the data directory at once.
+      - name: The operator's commands
+        working-directory: ${{ runner.temp }}/server/vault-share
+        run: |
+          docker compose exec vaultd /vaultd invite
+          docker compose exec vaultd /vaultd remove invite:2
+          docker compose stop vaultd
+          docker compose run --rm vaultd invite -expires 24h
+          docker compose run --rm vaultd accounts | tee accounts.txt
+          grep -q '^invite:3 ' accounts.txt
+          docker compose run --rm vaultd remove invite:3
+          docker compose up --detach --force-recreate --wait
+          curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors "$SITE/healthz"
           test "$(docker inspect --format '{{.RestartCount}}' "$(docker compose ps --quiet vaultd)")" = 0
-          account=$(jq -n '{username: "late", salt: ("A" * 22), auth: ("A" * 43), sealed_key: ("A" * 80)}' \
-            | curl --silent --show-error --cacert root.crt --json @- "$SITE/api/v1/account")
-          echo "$account"
-          test "$(echo "$account" | jq -r .error.code)" = signup_closed
       - if: failure()
         run: docker compose logs
       - if: always()
