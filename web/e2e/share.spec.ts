@@ -553,8 +553,9 @@ test('a recipient over the request budget is told how long to wait', async ({
   await expect(page.getByText('Try again in 1 second.')).toBeVisible()
   met = true
   await spend
-  // Two requests come back each second; the next tests need some.
-  await page.waitForTimeout(12_000)
+  // Two requests come back each second. The tests that follow are the same
+  // client, so they get the whole budget of 60 back.
+  await page.waitForTimeout(30_000)
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByText(gone)).toBeVisible()
 })
