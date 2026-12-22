@@ -134,7 +134,7 @@ func listAccounts(ctx context.Context, st *store.Store, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ACCOUNT\tMADE\tLAST SIGN-IN\tFILES")
 	for _, a := range accounts {
-		signedIn := "over 30 days ago" // audit.Retention
+		signedIn := "before the audit log"
 		if !a.SignedIn.IsZero() {
 			signedIn = a.SignedIn.Format(timeFormat)
 		}

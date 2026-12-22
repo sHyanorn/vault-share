@@ -162,6 +162,10 @@ func TestCommandsBesideARunningServer(t *testing.T) {
 	if first.StatusCode != http.StatusCreated {
 		t.Fatalf("sign-up with the link: %d", first.StatusCode)
 	}
+	// Alice has not signed in since.
+	if list := run("accounts"); !regexp.MustCompile(`(?m)^alice +\S+ \S+ UTC +\S+ \S+ UTC +0$`).MatchString(list) {
+		t.Errorf("want alice with her sign-up as her last sign-in:\n%s", list)
+	}
 	if again := post("/account", signup, nil); again.StatusCode != http.StatusForbidden {
 		t.Errorf("a second use: %d", again.StatusCode)
 	}
