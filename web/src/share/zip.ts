@@ -11,6 +11,9 @@ import type { Upload } from './share.ts'
  */
 export const MAX_FILES = 65_535
 
+/** A zip counts its years from 1980; client-zip dates 1979 to 2107. */
+const firstDay = new Date(1980, 0, 1)
+
 /** A chosen file and its path in the folder it came with, or its name. */
 export interface Chosen {
   file: File
@@ -27,8 +30,13 @@ export function packFiles(files: readonly Chosen[]): Upload {
   const [first] = files
   if (files.length === 1 && !first!.path.includes('/')) return first!.file
   const names = uniquePaths(files.map(({ path }) => path))
-  const entries = files.map(({ file }, i) => ({ input: file, name: names[i] }))
+  const entries = files.map(({ file }, i) => ({
+    input: file,
+    name: names[i],
+    lastModified: new Date(Math.max(file.lastModified, +firstDay)),
+  }))
   return {
+    files: files.length,
     name: zipName(files),
     type: 'application/zip',
     size: Number(predictLength(entries)),

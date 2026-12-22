@@ -34,6 +34,8 @@ export interface Upload {
   name: string
   type: string
   size: number
+  /** How many files the zip holds; unset for a File. */
+  files?: number
   stream(): ReadableStream<Uint8Array>
 }
 

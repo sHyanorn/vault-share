@@ -33,6 +33,10 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(digits)} ${units[unit]}`
 }
 
+export function formatFiles(count: number): string {
+  return count === 1 ? '1 file' : `${count.toLocaleString('en-US')} files`
+}
+
 /** A wait of at least a second, rounded up so that it is long enough. */
 export function formatWait(seconds: number): string {
   let value = seconds
