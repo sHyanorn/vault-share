@@ -32,6 +32,10 @@ describe('describeError', () => {
     expect(tooMany()).toBe(
       'Too many uploads from your network. Try again later.',
     )
+    // The sixth sign-up within the hour.
+    expect(
+      describeError(new ApiError(429, 'rate_limited', 720), 'account'),
+    ).toBe('Too many attempts from your network. Try again in 12 minutes.')
   })
 
   it('tells a file it cannot read from a server it cannot reach', () => {

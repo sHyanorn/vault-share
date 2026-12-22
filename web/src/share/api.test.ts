@@ -250,6 +250,23 @@ describe('downloadContent after a network error', () => {
     expect(await collect(await body)).toEqual(new Uint8Array([1, 2, 3]))
   })
 
+  // A 200 holds the file from its start. Joined to the part that arrived, it
+  // would fail the check and be called damaged.
+  it('takes no answer from the start for the rest', async () => {
+    const bytes = randomBytes(1000)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(cutBody(bytes, 400)))
+      .mockResolvedValueOnce(new Response(bytes))
+    vi.stubGlobal('fetch', fetchMock)
+    const reader = (await downloadContent('x', 'tok')).getReader()
+    expect((await reader.read()).value).toEqual(bytes.slice(0, 400))
+    await expect(withoutWaiting(reader.read())).rejects.toMatchObject({
+      status: 200,
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('stops at once on an answer that cannot change', async () => {
     const bytes = randomBytes(1000)
     for (const status of [404, 416]) {
