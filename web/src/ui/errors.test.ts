@@ -43,13 +43,49 @@ describe('describeError', () => {
     )
   })
 
+  // Anything that opens a link, downloads or deletes.
+  it('tells a refusal and a failure of the server from an unreachable one', () => {
+    for (const task of ['download', 'stream', 'delete'] as const) {
+      const said = (status: number, code: string, retryAfter?: number) =>
+        describeError(new ApiError(status, code, retryAfter), task)
+      expect(said(0, 'network')).toBe('The server could not be reached.')
+      expect(said(429, 'rate_limited', 6)).toBe(
+        'Too many requests from your network. Try again in 6 seconds.',
+      )
+      expect(said(429, 'rate_limited')).toBe(
+        'Too many requests from your network. Try again later.',
+      )
+      for (const status of [500, 502, 503])
+        expect(said(status, 'unknown')).toBe(
+          'The server answered with an error. Try again later.',
+        )
+    }
+  })
+
+  it('says that a file does not fit on the device', () => {
+    const full = new DOMException('no space', 'QuotaExceededError')
+    expect(describeError(full, 'download')).toBe(
+      'There is not enough space on this device to save the file. The download was discarded.',
+    )
+    expect(describeError(full, 'stream')).toBe(
+      'There is not enough space on this device to save the file. The browser may have kept an incomplete part of the file in your downloads folder. Delete it.',
+    )
+  })
+
+  it('blames the decryption only for data that fails its check', () => {
+    const locked = new DOMException('locked', 'NoModificationAllowedError')
+    expect(describeError(locked, 'download')).toBe(
+      'The file could not be saved. The download was discarded.',
+    )
+  })
+
   it('says that a failed stream may have left part of the file', () => {
     const kept =
       'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
     const failures = [
       [
         new DOMException('cancelled', 'AbortError'),
-        'The download was cancelled.',
+        'The download was cancelled, or there is not enough space on this device to save the file.',
       ],
       [new TypeError('network error'), 'The connection was interrupted.'],
       [new Error('bad record'), 'The file could not be decrypted.'],

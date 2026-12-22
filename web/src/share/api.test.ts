@@ -232,7 +232,8 @@ describe('downloadContent after a network error', () => {
       )
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])))
     vi.stubGlobal('fetch', fetchMock)
-    const body = downloadContent('x', 'tok')
+    const onWaiting = vi.fn()
+    const body = downloadContent('x', 'tok', onWaiting)
     for (const wait of [1000, 2000, 4000]) {
       const calls = fetchMock.mock.calls.length
       await vi.advanceTimersByTimeAsync(wait - 1)
@@ -240,6 +241,12 @@ describe('downloadContent after a network error', () => {
       await vi.advanceTimersByTimeAsync(1)
       expect(fetchMock).toHaveBeenCalledTimes(calls + 1)
     }
+    // The last refusal was the server's own.
+    expect(onWaiting.mock.calls.slice(0, 3)).toEqual([
+      ['connection'],
+      ['connection'],
+      ['server'],
+    ])
     expect(await collect(await body)).toEqual(new Uint8Array([1, 2, 3]))
   })
 
@@ -286,10 +293,10 @@ describe('a download whose connection drops', () => {
     await reader.read()
     const rest = reader.read()
     await vi.advanceTimersByTimeAsync(0)
-    expect(onWaiting.mock.calls).toEqual([[false], [true]])
+    expect(onWaiting.mock.calls).toEqual([[null], ['connection']])
     await vi.advanceTimersByTimeAsync(1000)
     expect((await rest).value).toEqual(bytes.slice(400))
-    expect(onWaiting).toHaveBeenLastCalledWith(false)
+    expect(onWaiting).toHaveBeenLastCalledWith(null)
   })
 
   // No error reaches the page when a phone leaves its network: the bytes
@@ -322,9 +329,9 @@ describe('a download whose connection drops', () => {
     await reader.read()
     const rest = reader.read()
     await vi.advanceTimersByTimeAsync(4999)
-    expect(onWaiting).not.toHaveBeenCalledWith(true)
+    expect(onWaiting).not.toHaveBeenCalledWith('connection')
     await vi.advanceTimersByTimeAsync(1)
-    expect(onWaiting).toHaveBeenLastCalledWith(true)
+    expect(onWaiting).toHaveBeenLastCalledWith('connection')
     await vi.advanceTimersByTimeAsync(54_999)
     expect(fetch).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1001)

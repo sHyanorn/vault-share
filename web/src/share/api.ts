@@ -178,6 +178,9 @@ export function requestDownload(
   })
 }
 
+/** What a download that gets no bytes is waiting for. */
+export type WaitsFor = 'connection' | 'server'
+
 /** How long no byte may arrive before the download counts as waiting. */
 const silentAfter = 5_000
 /** How long until a silent connection is given up, as the server does (D014). */
@@ -189,20 +192,20 @@ const droppedAfter = 60_000
  * a byte, or a 429 or 5xx answer, the stream asks again for the bytes it has
  * not delivered. It waits a second, then twice as long after each failure
  * that brought no byte, up to 30 seconds, and stops at any other answer,
- * such as the 404 of a token that has expired. onWaiting hears true when the
- * wait for a byte begins to show and false when the byte arrives.
+ * such as the 404 of a token that has expired. onWaiting hears what
+ * the download waits for once that shows, and null when a byte arrives.
  */
 export async function downloadContent(
   id: string,
   token: string,
-  onWaiting: (waiting: boolean) => void = () => {},
+  onWaiting: (waitsFor: WaitsFor | null) => void = () => {},
 ): Promise<ReadableStream<Uint8Array>> {
   let received = 0
   let failures = 0
   let connection = new AbortController()
   /** Settles as work does, unless the connection stays silent too long. */
   const heard = async <T>(work: Promise<T>): Promise<T> => {
-    const silent = setTimeout(() => onWaiting(true), silentAfter)
+    const silent = setTimeout(() => onWaiting('connection'), silentAfter)
     let drop: ReturnType<typeof setTimeout>
     const dropped = new Promise<never>((_, reject) => {
       drop = setTimeout(() => {
@@ -227,7 +230,7 @@ export async function downloadContent(
   const reopen = async (error: unknown) => {
     for (;;) {
       if (!mayPass(error)) throw error
-      onWaiting(true)
+      onWaiting(error instanceof ApiError ? 'server' : 'connection')
       const wait = Math.min(1000 * 2 ** failures++, 30_000)
       await new Promise((resolve) => setTimeout(resolve, wait))
       try {
@@ -253,7 +256,7 @@ export async function downloadContent(
         controller.close()
         return
       }
-      onWaiting(false)
+      onWaiting(null)
       received += next.value.length
       failures = 0
       controller.enqueue(next.value)

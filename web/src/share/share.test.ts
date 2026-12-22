@@ -319,9 +319,9 @@ describe('downloadShare', () => {
         return new ReadableStream({
           async pull(controller) {
             if (chunks.length === 1) {
-              onWaiting?.(true)
+              onWaiting?.('server')
               await new Promise((resolve) => setTimeout(resolve, 20))
-              onWaiting?.(false)
+              onWaiting?.(null)
             }
             const chunk = chunks.shift()
             if (chunk) controller.enqueue(chunk)
@@ -337,6 +337,7 @@ describe('downloadShare', () => {
     expect(seen.at(-2)).toEqual({
       phase: 'waiting',
       fraction: 20 / ciphertext.length,
+      waitsFor: 'server',
     })
     expect(seen.at(-1)).toEqual({ phase: 'decrypting', fraction: 1 })
   })

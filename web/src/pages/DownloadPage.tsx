@@ -12,7 +12,7 @@ import {
   type ShareInfo,
 } from '../share/share.ts'
 import { Button, Hero, Progress } from '../ui/controls.tsx'
-import { describeError } from '../ui/errors.ts'
+import { describeError, serverFailure } from '../ui/errors.ts'
 import { useLeaveWarning } from '../ui/leave.ts'
 import { CheckIcon, DownloadIcon, FileIcon, LinkOffIcon } from '../ui/icons.tsx'
 
@@ -21,7 +21,7 @@ type Phase =
   | { kind: 'locked'; error?: string; busy: boolean }
   | { kind: 'invalid' }
   | { kind: 'unavailable' }
-  | { kind: 'offline' }
+  | { kind: 'refused'; error: ApiError }
   | { kind: 'ready'; info: ShareInfo; waiting?: boolean }
   | { kind: 'downloading'; info: ShareInfo; progress: ShareProgress }
   | { kind: 'done'; info: ShareInfo; sink: Sink['kind'] }
@@ -210,17 +210,20 @@ export default function DownloadPage() {
           />
         </section>
       )
-    case 'offline':
+    case 'refused': {
+      const { cause, remedy } = serverFailure(phase.error)
       return (
-        <section key="offline" className="card stack enter" role="alert">
+        <section key="refused" className="card stack enter" role="alert">
           <Hero
             icon={<LinkOffIcon />}
-            title="The server could not be reached"
+            title={cause}
+            text={remedy}
             tone="muted"
           />
           <Button onClick={retryOpen}>Try again</Button>
         </section>
       )
+    }
     case 'ready':
       return (
         <section key="ready" className="card stack enter">
@@ -243,7 +246,7 @@ export default function DownloadPage() {
           <Progress
             label={
               phase.progress.phase === 'waiting'
-                ? 'Waiting for the connection'
+                ? `Waiting for the ${phase.progress.waitsFor}`
                 : 'Decrypting'
             }
             fraction={phase.progress.fraction}
@@ -313,6 +316,8 @@ function initialPhase(location: ShareLocation | null): Phase {
 
 function openFailure(error: unknown): Phase {
   if (error instanceof ApiError)
-    return error.status === 404 ? { kind: 'unavailable' } : { kind: 'offline' }
+    return error.status === 404
+      ? { kind: 'unavailable' }
+      : { kind: 'refused', error }
   return { kind: 'invalid' }
 }

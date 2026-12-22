@@ -1,6 +1,6 @@
 import { ApiError } from '../http.ts'
 import { formatWait } from '../share/format.ts'
-import { UnreadableFileError } from '../share/share.ts'
+import { UnreadableFileError, isDamage } from '../share/share.ts'
 
 /**
  * What the user was doing when a request failed. A stream is a download the
@@ -10,6 +10,7 @@ import { UnreadableFileError } from '../share/share.ts'
 export type Task = 'account' | 'upload' | 'download' | 'stream' | 'delete'
 
 const unreachable = 'The server could not be reached.'
+const noSpace = 'There is not enough space on this device to save the file.'
 
 const byCode: Record<Task, Record<string, string>> = {
   account: {
@@ -49,6 +50,13 @@ const byCode: Record<Task, Record<string, string>> = {
 export function describeError(error: unknown, task: Task): string {
   if (error instanceof ApiError && Object.hasOwn(byCode[task], error.code))
     return byCode[task][error.code]!
+  if (
+    error instanceof ApiError &&
+    (task === 'download' || task === 'stream' || task === 'delete')
+  ) {
+    const { cause, remedy } = serverFailure(error)
+    return remedy ? `${cause}. ${remedy}` : `${cause}.`
+  }
   switch (task) {
     case 'account':
       // Argon2id needs 64 MiB, which a low-memory device may not grant.
@@ -60,27 +68,52 @@ export function describeError(error: unknown, task: Task): string {
       return 'Something went wrong. Try again.'
     case 'upload':
       if (error instanceof ApiError && error.code === 'rate_limited')
-        return `Too many uploads from your network. Try again ${error.retryAfter ? `in ${formatWait(error.retryAfter)}` : 'later'}.`
+        return `Too many uploads from your network. ${tryAgain(error)}`
       if (error instanceof UnreadableFileError)
         return 'The file could not be read. It may have been moved, changed or deleted. Nothing was shared.'
       return 'Something went wrong. Nothing was shared.'
     case 'download':
-      if (error instanceof ApiError) return unreachable
-      if (error instanceof TypeError)
-        return 'The connection was interrupted. The download was discarded.'
-      return 'The file could not be decrypted. The download was discarded.'
-    case 'stream': {
-      if (error instanceof ApiError) return unreachable
-      const kept =
-        'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
-      // Cancelled in the browser's list of downloads.
-      if (error instanceof DOMException && error.name === 'AbortError')
-        return `The download was cancelled. ${kept}`
-      if (error instanceof TypeError)
-        return `The connection was interrupted. ${kept}`
-      return `The file could not be decrypted. ${kept}`
-    }
+      return `${downloadFailure(error)} The download was discarded.`
+    case 'stream':
+      return `${downloadFailure(error)} The browser may have kept an incomplete part of the file in your downloads folder. Delete it.`
     case 'delete':
       return unreachable
   }
+}
+
+/** Why the server did not do what was asked, and what helps. */
+export function serverFailure(error: ApiError): {
+  cause: string
+  remedy?: string
+} {
+  if (error.status === 0) return { cause: 'The server could not be reached' }
+  if (error.status === 429)
+    return {
+      cause: 'Too many requests from your network',
+      remedy: tryAgain(error),
+    }
+  return {
+    cause: 'The server answered with an error',
+    remedy: 'Try again later.',
+  }
+}
+
+function tryAgain(error: ApiError): string {
+  return error.retryAfter
+    ? `Try again in ${formatWait(error.retryAfter)}.`
+    : 'Try again later.'
+}
+
+/** Why a download that had begun came to nothing. */
+function downloadFailure(error: unknown): string {
+  if (error instanceof TypeError) return 'The connection was interrupted.'
+  if (error instanceof DOMException) {
+    if (error.name === 'QuotaExceededError') return noSpace
+    // The browser's own download ended. It gives no reason, and a full disk
+    // looks the same as a cancel in its list of downloads.
+    if (error.name === 'AbortError')
+      return 'The download was cancelled, or there is not enough space on this device to save the file.'
+  }
+  if (isDamage(error)) return 'The file could not be decrypted.'
+  return 'The file could not be saved.'
 }
