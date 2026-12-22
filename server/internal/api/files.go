@@ -23,6 +23,7 @@ import (
 
 	"github.com/sHyanorn/vault-share/server/internal/audit"
 	"github.com/sHyanorn/vault-share/server/internal/blob"
+	"github.com/sHyanorn/vault-share/server/internal/health"
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
@@ -146,7 +147,16 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:      now.Add(time.Duration(req.ExpiresIn) * time.Second),
 		CreatedAt:      now,
 	}
-	created, err := h.store.CreateFile(ctx, f, h.quota)
+	room, err := h.blobs.Room(ctx)
+	if err != nil {
+		h.storage.give(bucket, charge)
+		internalError(w, h.log, "read the free space", err)
+		return
+	}
+	// The health check's floor stays free: on a full disk the database takes
+	// no writes, so downloads would fail too (D046).
+	room -= health.MinFreeBytes
+	created, err := h.store.CreateFile(ctx, f, h.quota, room)
 	if err != nil {
 		h.storage.give(bucket, charge)
 		internalError(w, h.log, "create file", err)
@@ -154,6 +164,7 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !created {
 		h.storage.give(bucket, charge)
+		h.logRefusal(ctx, charge, room)
 		storageFull(w)
 		return
 	}
@@ -165,6 +176,19 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		UploadURL:  "/api/v1/files/" + id + "/content",
 		ExpiresAt:  f.ExpiresAt.Unix(),
 	})
+}
+
+// logRefusal tells the operator which limit a create of charge bytes met.
+func (h *files) logRefusal(ctx context.Context, charge, room int64) {
+	used, err := h.store.Usage(ctx)
+	switch {
+	case err != nil:
+		h.log.Error("read the storage use", "err", err)
+	case used+charge > h.quota:
+		h.log.Warn("upload refused: the quota is full", "needed", charge, "used", used, "limit", h.quota)
+	default:
+		h.log.Warn("upload refused: the disk is full", "needed", charge, "room", max(room, 0), "kept_free", health.MinFreeBytes)
+	}
 }
 
 // upload streams the ciphertext to blob storage. The body must be exactly the

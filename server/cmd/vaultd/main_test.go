@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,41 @@ func TestMissingAccountKeyBesideAccountsIsRefused(t *testing.T) {
 	}
 	if key, err := loadAccountKey(ctx, dir, st); err != nil || key[0] != 7 {
 		t.Errorf("an operator-made key was not used: %v", err)
+	}
+}
+
+func TestQuotaBeyondTheDiskIsLogged(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	blobs, err := blob.NewDisk(filepath.Join(dir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, filepath.Join(dir, "vault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	room, err := blobs.Room(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		blobs blob.Store
+		quota int64
+		want  bool
+	}{
+		{"a small quota", blobs, 1 << 20, false},
+		{"twice the free space", blobs, 2 * room, true},
+		{"S3", &blob.S3{}, 1 << 50, false},
+	} {
+		var logs bytes.Buffer
+		if err := warnQuotaBeyondDisk(ctx, slog.New(slog.NewJSONHandler(&logs, nil)), tc.blobs, st, tc.quota); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(logs.String(), "VAULT_MAX_TOTAL_BYTES"); got != tc.want {
+			t.Errorf("%s: warned %t, want %t: %s", tc.name, got, tc.want, logs.String())
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -329,6 +330,11 @@ func (s *S3) IDs(ctx context.Context) iter.Seq2[string, error] {
 func (s *S3) Check(ctx context.Context) error {
 	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &s.bucket})
 	return err
+}
+
+// Room is unknown: S3 has no request that tells it.
+func (s *S3) Room(context.Context) (int64, error) {
+	return math.MaxInt64, nil
 }
 
 // Sweep has nothing to do: an upload that fails leaves nothing behind.

@@ -18,7 +18,7 @@ import (
 
 var t0 = time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 
-const noQuota = 1 << 50
+const noLimit = 1 << 50
 
 func openTest(t *testing.T) *Store {
 	t.Helper()
@@ -46,7 +46,7 @@ func sample(id string) File {
 func mustCreate(t *testing.T, s *Store, f File, uploaded bool) {
 	t.Helper()
 	ctx := context.Background()
-	if ok, err := s.CreateFile(ctx, f, noQuota); err != nil || !ok {
+	if ok, err := s.CreateFile(ctx, f, noLimit, noLimit); err != nil || !ok {
 		t.Fatalf("CreateFile: ok=%v err=%v", ok, err)
 	}
 	if uploaded {
@@ -525,7 +525,7 @@ func TestQuotaIsAtomic(t *testing.T) {
 	for i := range 32 {
 		wg.Go(func() {
 			g := sample(fmt.Sprintf("file-%d", i))
-			ok, err := s.CreateFile(ctx, g, quota)
+			ok, err := s.CreateFile(ctx, g, quota, noLimit)
 			if err != nil {
 				t.Error(err)
 				return
@@ -541,6 +541,26 @@ func TestQuotaIsAtomic(t *testing.T) {
 	}
 	if used, _ := s.Usage(ctx); used != quota {
 		t.Errorf("usage %d, want %d", used, quota)
+	}
+}
+
+// Content that has arrived is no longer in the free space; content still to
+// come must find its place there.
+func TestCreateFitsTheRoomBesidePendingRecords(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	f := sample("x")
+	charge := Charge(f.SizeBytes, len(f.MetaCiphertext))
+	mustCreate(t, s, sample("stored"), true)
+	mustCreate(t, s, sample("pending"), false)
+	for _, tc := range []struct {
+		room int64
+		want bool
+	}{{2*charge - 1, false}, {2 * charge, true}, {2 * charge, false}, {3 * charge, true}, {-1, false}} {
+		got, err := s.CreateFile(ctx, sample(fmt.Sprint("file-", tc.room, tc.want)), noLimit, tc.room)
+		if err != nil || got != tc.want {
+			t.Errorf("room for %d charges: created %t (%v), want %t", tc.room/charge, got, err, tc.want)
+		}
 	}
 }
 

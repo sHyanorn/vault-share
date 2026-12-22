@@ -94,6 +94,30 @@ func TestSweepRemovesOnlyOldTempFiles(t *testing.T) {
 	}
 }
 
+// A sparse file stands for the part of an upload that is on the disk: its
+// size is far beyond what other programs change meanwhile.
+func TestRoomCountsUploadsInProgressAsNotWritten(t *testing.T) {
+	d, dir := newDisk(t)
+	ctx := context.Background()
+	before, err := d.Room(ctx)
+	if err != nil || before <= 0 {
+		t.Fatalf("room %d (%v)", before, err)
+	}
+	const part = 1 << 40
+	f, err := os.Create(filepath.Join(dir, "tmp", "upload-x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(part); err != nil {
+		t.Skipf("no sparse file of 1 TiB here: %v", err)
+	}
+	after, err := d.Room(ctx)
+	if diff := after - before; err != nil || diff < part/2 || diff > part*3/2 {
+		t.Errorf("room grew by %d (%v) with an upload of %d in progress", diff, err, int64(part))
+	}
+}
+
 func TestCheckFailsOnceTheDirectoryIsGone(t *testing.T) {
 	d, root := newDisk(t)
 	ctx := context.Background()

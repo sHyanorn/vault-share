@@ -123,9 +123,23 @@ When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` acc
 
 `GET /healthz` answers 200 when the database answers a query, the storage takes a write (on S3: the bucket answers) and the data volume has at least 128 MiB free; otherwise 503, with the reason in the log. Results are reused for 5 seconds.
 
-- 128 MiB is a fixed floor under which the database and small uploads soon fail. It says nothing about room for a large upload; size the quota (`VAULT_MAX_TOTAL_BYTES`) to the disk.
+- 128 MiB is a fixed floor under which the database soon fails. No upload goes below it: see [when it fills up](#when-it-fills-up).
 - The check reads one row. It does not find damaged pages elsewhere in the database, and vaultd runs no integrity check at startup. `sqlite3 vault.db "PRAGMA integrity_check"` on a backup does.
 - Compose defines no health check for the vaultd container; probe `/healthz` from outside.
+
+## When it fills up
+
+A sender whose file does not fit is told so before the upload starts ("The service is full right now"), and the log names the limit:
+
+| Log message | Meaning | Remedy |
+|---|---|---|
+| `the quota is larger than the disk can hold` | At the start: the disk will be full before the quota (`VAULT_MAX_TOTAL_BYTES`) is | Lower the quota or add space |
+| `upload refused: the quota is full` | `used` and `limit` are the quota's, `needed` is the file's share of it | Raise the quota, or wait until files expire |
+| `upload refused: the disk is full` | `room` is what the disk can still take for new files | Add space |
+
+vaultd keeps 128 MiB of the disk free, since the database needs room for downloads too, and counts files whose upload is still running as if they had arrived.
+
+With S3 storage only the quota applies. S3 has no request that tells its free space, so vaultd neither checks it nor warns at the start.
 
 ## S3 storage
 

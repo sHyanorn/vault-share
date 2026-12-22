@@ -315,3 +315,11 @@
 - Silent connections: a phone that leaves its network gets no error, the bytes only stop. After a minute without one the client gives the connection up and asks for the rest (D014), as vaultd ends such a transfer after the same minute
 - Caddy: since 2.11 Caddy drops a request body after a minute without a byte, the moment at which vaultd answers `stalled`, so a stalled upload got an empty 499, 502 or 504. `read_body_idle` is now 70 seconds: over HTTP/2 the answer arrives after 60 seconds, over HTTP/1.1, where Caddy holds it until the body ends, after 70
 - Trade-off: anyone can read the file limit without an account. A create one byte larger already showed it
+
+## D046 Free space is checked before an upload
+- Date: 2026-12-22
+- Decision: a create is refused with 503 `capacity` when the disk cannot hold it, where the upload used to fail at its end. The room is what the filesystem of the blobs directory has available to vaultd, plus what the uploads in progress have written, minus the charges of all records that wait for their content, minus 128 MiB. The check is part of the INSERT that checks the quota (D021), so creates at once cannot overshoot. A partial index keeps the sum of the waiting records cheap
+- The 128 MiB are the floor of the health check (D033). On a full disk the database takes no writes, so a download could not be granted either; uploads therefore stop before that point
+- For the operator: vaultd logs a warning at the start when the disk fills up before the quota does, and for each refused create which limit it met, with the use and the limit of the quota or the room on the disk
+- S3: no request tells the free space of a bucket, so only the quota applies there, and vaultd does not warn at the start
+- Trade-off: a disk of 300 MB takes no file of 200 MB any more, though it would fit. Other programs can still fill the disk during an upload, which then ends with the same answer (D044)
