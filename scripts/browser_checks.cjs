@@ -311,7 +311,12 @@ async function checkUploadedScript(context) {
   const api = context.request
   const authKey = crypto.randomBytes(32)
   const payload = Buffer.from('window.__uploaded = 1;'.padEnd(64))
-  const created = await api.post(base + '/api/v1/files', { data: createBody(payload.length, authKey) })
+  const create = () => api.post(base + '/api/v1/files', { data: createBody(payload.length, authKey) })
+  let created = await create()
+  while (created.status() === 429) { // the budget of createLink
+    await new Promise((resolve) => setTimeout(resolve, Number(created.headers()['retry-after']) * 1000))
+    created = await create()
+  }
   const { id, owner_token: owner } = await created.json()
   await api.put(`${base}/api/v1/files/${id}/content`, {
     data: payload,
