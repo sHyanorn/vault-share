@@ -65,7 +65,7 @@ docker compose up -d
 
 ## Put it on a server
 
-You need Docker, a domain whose A record points to the server (AAAA too if it has IPv6), and ports 80 and 443 open. Caddy gets the certificate itself. The bare IP address does not work.
+You need Docker, a domain whose A record points to the server, and ports 80 and 443 open. Caddy gets the certificate itself. The bare IP address does not work.
 
 ```bash
 git clone https://github.com/sHyanorn/vault-share
@@ -79,7 +79,7 @@ END
 docker compose up --build -d
 ```
 
-Create an account for each person who may upload, and close sign-ups at once. Until then anyone who reaches the server can sign up too:
+Create an account for each person who may upload, and close sign-ups at once. Until then anyone who reaches the server can sign up too. One address can create five accounts an hour:
 
 ```bash
 echo VAULT_SIGNUP=closed >> .env
@@ -124,9 +124,9 @@ The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run t
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.
 - **Unconfirmed downloads.** The page confirms a download once the whole file has decrypted. A download never confirmed, because the page closed first or the client was not the web page, keeps the file and its token until 3 hours 5 minutes after the token was issued, even when it took the link's last download. Until then the browser that began it can start it over from the link, also when someone else uses that browser, and a transfer started then can run for 3 hours more.
 - **Large files outside Chromium.** Chromium-based browsers stream the encrypted file to the server over HTTP/2; other browsers hold it in browser storage until the upload is complete. Downloads go to disk as they are decrypted, except in Firefox, which collects the decrypted file in memory until the download is complete. In Safari and other WebKit browsers memory stays flat only while the network is slower than the disk: on a fast network WebKit holds what it has not yet written. The [operations manual](docs/OPERATIONS.md#large-files-in-the-browser) has measurements.
-- **A failed download can leave part of the file.** Outside Firefox a download goes to disk as it is decrypted. When it fails or is cancelled, Chromium deletes what it wrote, while WebKit browsers keep the part decrypted before the failure, and WebKitGTK keeps it under the file's own name, replacing any earlier file of that name. The page then says that part of the file may remain and asks to delete it.
-- **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts. Nothing is backed up automatically.
-- **CI's browser is not pinned.** Its build follows the pinned Playwright release, and its system packages come from the runner.
+- **A failed download can leave part of the file.** Outside Firefox a download goes to disk as it is decrypted. When it fails or is cancelled, Chromium deletes what it wrote, while WebKit browsers keep the part decrypted before the failure, WebKitGTK under the file's own name in place of any earlier one, and the page asks to delete it. On a nearly full disk it can say "Downloaded." though the save failed.
+- **Folders.** The browser skips symbolic links, and unreadable folders inside a chosen folder; the page shows how many files it took.
+- **Monitoring and backups are the operator's.** `/healthz` checks the database, the storage and the free disk space, but not the integrity of the database, and there are no metrics or alerts.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

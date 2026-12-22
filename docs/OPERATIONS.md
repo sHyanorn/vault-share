@@ -129,6 +129,12 @@ A recipient never needs an account.
 
 **The first account.** vaultd has no command that creates one. Start with sign-ups open, open the page and create your account and those of the people who should have one. Then set `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d` again. Until then anyone who reaches the server can sign up too, and vaultd has no way to remove another person's account. Do it right after the first start: the certificate puts the name into public logs, which are searched within minutes. Better still, let the firewall in front of the server admit only your own address to port 443 until sign-ups are closed; port 80 must stay open, since Let's Encrypt checks the name there. To add someone later, open sign-ups again in the same way.
 
+One address can create five accounts an hour, and an attempt refused by the server counts too. After that the page names the wait, up to 12 minutes for each further account.
+
+## IPv6
+
+Give the domain an A record only. The Compose network is IPv4 only, so Docker passes every IPv6 visitor on with the address of its own gateway, and they all share the limits of one client. An AAAA record would need an IPv6 subnet on that network (`enable_ipv6`) and Docker's ip6tables, so that Caddy sees the visitors' own addresses; the project does not test that.
+
 ## Account cap
 
 When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` accounts (10,000 by default). Raise `VAULT_MAX_ACCOUNTS` and restart vaultd. Accounts never expire, and vaultd provides no way to delete an account other than its owner's own deletion.
