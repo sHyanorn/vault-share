@@ -170,7 +170,7 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | POST | `/api/v1/account/salt` | The salt to derive with; a username without an account gets a stable one of its own |
 | POST | `/api/v1/session` | Sign in; returns a session, or a ticket when the account has a second step |
 | POST | `/api/v1/session/totp` | Complete a sign-in with a TOTP or recovery code |
-| GET | `/api/v1/session` | The signed-in account and the device key |
+| GET | `/api/v1/session` | The signed-in account and the device key, or 401. Both answers also carry `max_file_bytes`, the largest ciphertext a create accepts |
 | DELETE | `/api/v1/session` | Sign out; 204 with or without a live session |
 | POST | `/api/v1/account/password` | Change the password, which ends every other session |
 | DELETE | `/api/v1/account` | Delete the account and the files it keeps |

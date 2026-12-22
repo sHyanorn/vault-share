@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -124,8 +125,9 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	refund, ok := h.storage.take(bucketFrom(ctx), store.Charge(req.Size, len(meta)))
+	refund, wait, ok := h.storage.take(bucketFrom(ctx), store.Charge(req.Size, len(meta)))
 	if !ok {
+		w.Header().Set("Retry-After", retryAfter(wait))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
 		return
 	}
@@ -151,7 +153,7 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !created {
 		refund()
-		writeError(w, http.StatusServiceUnavailable, "capacity", "storage is full, try again later")
+		storageFull(w)
 		return
 	}
 	h.audit.Record(ctx, audit.FileCreated, id, clientFrom(ctx))
@@ -227,6 +229,10 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, blob.ErrSize), body.err != nil:
 		writeError(w, http.StatusBadRequest, "invalid_request", "body size differs from the declared size")
+		return
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		h.log.Error("store content", "err", err)
+		storageFull(w)
 		return
 	case err != nil:
 		internalError(w, h.log, "store content", err)
@@ -643,6 +649,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// storageFull answers that the quota or the disk has no room.
+func storageFull(w http.ResponseWriter) {
+	writeError(w, http.StatusServiceUnavailable, "capacity", "storage is full, try again later")
 }
 
 func (h *files) lookupError(w http.ResponseWriter, r *http.Request, what string, err error) {

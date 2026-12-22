@@ -488,18 +488,54 @@ func TestStorageBudgetFitsTheLargestFile(t *testing.T) {
 	}
 }
 
+// A refusal for the storage budget says when the same file fits again.
+func TestStorageBudgetSaysWhenToRetry(t *testing.T) {
+	charge := store.Charge(1000, 64)
+	e := newEnvWith(t, func(o *Options) {
+		o.MaxFileBytes = 1000
+		limits := *o.Limits
+		// One more file of 1000 bytes every hour.
+		limits.Storage = Budget{PerMinute: float64(charge) / 60, Burst: int(store.Charge(1000, maxMetaBytes))}
+		o.Limits = &limits
+	})
+	create := func() *http.Response {
+		resp, err := e.srv.Client().Post(e.srv.URL+"/api/v1/files", "application/json", bytes.NewReader(mustJSON(validCreate(1000))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if resp := create(); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first file: %d", resp.StatusCode)
+	}
+	resp := create()
+	wait, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if resp.StatusCode != http.StatusTooManyRequests || err != nil || wait < 3000 || wait > 3600 {
+		t.Fatalf("second file: %d with Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	e.advance(time.Duration(wait-1) * time.Second)
+	if resp := create(); resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("a second before Retry-After ends: %d", resp.StatusCode)
+	}
+	e.advance(time.Second)
+	if resp := create(); resp.StatusCode != http.StatusCreated {
+		t.Errorf("once Retry-After has passed: %d", resp.StatusCode)
+	}
+}
+
 func TestStorageRefundWithARealClock(t *testing.T) {
 	set := newLimiterSet(Budget{PerMinute: 1, Burst: 100}, time.Now)
-	refund, ok := set.take("k", 100)
+	refund, _, ok := set.take("k", 100)
 	if !ok {
 		t.Fatal("first take refused")
 	}
 	time.Sleep(5 * time.Millisecond)
 	refund()
-	if _, ok := set.take("k", 100); !ok {
+	if _, _, ok := set.take("k", 100); !ok {
 		t.Error("the refund did not restore the tokens")
 	}
-	if _, ok := set.take("k", 101); ok {
+	if _, _, ok := set.take("k", 101); ok {
 		t.Error("a take above the burst was granted")
 	}
 }

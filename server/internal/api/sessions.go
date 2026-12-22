@@ -142,10 +142,16 @@ func sessionFrom(ctx context.Context) session {
 
 // withSession answers 401 unless the request carries a valid session.
 func (a *accounts) withSession(next http.HandlerFunc) http.HandlerFunc {
+	return a.withSessionOr(next, unauthenticated)
+}
+
+// withSessionOr is withSession with an answer of its own to a request
+// without a live session.
+func (a *accounts) withSessionOr(next http.HandlerFunc, refuse func(http.ResponseWriter)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := sessionToken(r)
 		if !ok {
-			unauthenticated(w)
+			refuse(w)
 			return
 		}
 		ctx := r.Context()
@@ -156,7 +162,7 @@ func (a *accounts) withSession(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if !ok {
 			clearCookie(w, sessionCookie)
-			unauthenticated(w)
+			refuse(w)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(ctx, sessionKey{}, session{user: u, token: token})))
@@ -164,5 +170,9 @@ func (a *accounts) withSession(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func unauthenticated(w http.ResponseWriter) {
-	writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
+	writeJSON(w, http.StatusUnauthorized, unauthenticatedBody())
+}
+
+func unauthenticatedBody() errorBody {
+	return newErrorBody("unauthenticated", "sign in first")
 }
