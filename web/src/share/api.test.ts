@@ -141,8 +141,8 @@ async function withoutWaiting<T>(promise: Promise<T>): Promise<T> {
 }
 
 describe('serverInfo', () => {
-  it('reads the file limit with a session and without one', async () => {
-    const info = { max_file_bytes: 5_000 }
+  it('reads what the server takes with a session and without one', async () => {
+    const info = { max_file_bytes: 5_000, uploads: 'accounts' }
     for (const answer of [
       respond(200, {
         username: 'alice',
@@ -156,7 +156,10 @@ describe('serverInfo', () => {
       }),
     ]) {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer))
-      expect(await serverInfo()).toEqual({ maxFileBytes: 5_000 })
+      expect(await serverInfo()).toEqual({
+        maxFileBytes: 5_000,
+        accountUploads: true,
+      })
     }
   })
 

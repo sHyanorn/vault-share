@@ -52,8 +52,12 @@ async function signedIn(tab: Page) {
   await tab.goto('/signin')
   const form = tab.getByLabel('Username')
   await expect(form.or(account(tab))).toBeVisible()
-  if (!(await form.isVisible())) return
-  await form.fill(username)
+  if (await form.isVisible()) await signIn(tab)
+}
+
+/** Fills in the sign-in form that tab shows and sends it. */
+async function signIn(tab: Page) {
+  await tab.getByLabel('Username').fill(username)
   await tab.getByLabel('Password').fill(password)
   const failure = tab.locator('form').getByRole('alert')
   const deadline = Date.now() + 60_000
@@ -250,4 +254,58 @@ test('that sign-out stays pending until the server confirms it', async () => {
   await expect(page.getByText(pendingSignOut)).toBeHidden()
   expect(await stored(page)).toEqual([])
   expect(await sessionStatus(page)).toBe(401)
+})
+
+/** Has the server's answers about the session say that uploads need an account. */
+function accountsOnly(context: BrowserContext) {
+  return context.route(session, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    const json = { ...(await response.json()), uploads: 'accounts' }
+    await route.fulfill({ response, json })
+  })
+}
+
+const needsAccount = 'Sharing files here needs an account.'
+
+test('where uploads need an account a visitor is asked to sign in', async ({
+  browser,
+}) => {
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true })
+  await accountsOnly(visitor)
+  const visit = await visitor.newPage()
+  await visit.goto('/')
+  await expect(visit.getByText(needsAccount)).toBeVisible()
+  await expect(visit.getByLabel('Username')).toBeVisible()
+  await expect(visit.getByText('Choose files')).toHaveCount(0)
+  await visitor.close()
+})
+
+test('a session that ends before the upload keeps the chosen file', async () => {
+  await signedIn(page)
+  await accountsOnly(context)
+  await page.goto('/')
+  await expect(page.getByText('Choose files')).toBeVisible()
+  await page.setInputFiles('input[type=file]', {
+    name: 'chosen.txt',
+    mimeType: 'text/plain',
+    buffer: randomBytes(1000),
+  })
+  const files = '**/api/v1/files'
+  const ended = failing('POST', refused(401, 'unauthenticated'))
+  await page.route(files, ended)
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText(needsAccount)).toBeVisible()
+  await expect(
+    page.getByText('Your session ended. Sign in again.'),
+  ).toBeVisible()
+  await page.unroute(files, ended)
+  await signIn(page)
+  await expect(page.getByText('chosen.txt')).toBeVisible()
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText('Your link is ready')).toBeVisible()
+  await page.getByRole('button', { name: 'Delete file' }).click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText('The link no longer works.')).toBeVisible()
+  await context.unroute(session)
 })

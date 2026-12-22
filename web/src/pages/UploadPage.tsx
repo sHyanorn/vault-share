@@ -7,12 +7,13 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { keepShare } from '../account/files.ts'
-import { useAccount } from '../account/session.ts'
+import { useAccount, useSession } from '../account/session.ts'
 import {
   MIN_PASSWORD_LENGTH,
   encryptedSize,
   passwordTooShort,
 } from '../crypto/index.ts'
+import { ApiError } from '../http.ts'
 import { serverInfo } from '../share/api.ts'
 import { formatBytes, formatExpiry } from '../share/format.ts'
 import {
@@ -30,6 +31,7 @@ import { describeError } from '../ui/errors.ts'
 import { useLeaveWarning } from '../ui/leave.ts'
 import { CheckIcon, FileIcon, LinkOffIcon, UploadIcon } from '../ui/icons.tsx'
 import { Link } from '../ui/RouterProvider.tsx'
+import SignInPage from './SignInPage.tsx'
 
 type Phase =
   | { kind: 'pick' }
@@ -46,8 +48,12 @@ const expiryOptions: { value: ExpiresIn; label: string }[] = [
 
 export default function UploadPage() {
   const [upload, setUpload] = useState<Upload | null>(null)
-  /** The server's limit in bytes, unknown until it answers. */
+  /** False until the server has said what it takes, or has taken too long. */
+  const [asked, setAsked] = useState(false)
+  /** The server's limit in bytes, once it is known. */
   const [limit, setLimit] = useState<number | null>(null)
+  /** Whether the server lets only signed-in users upload. */
+  const [accountUploads, setAccountUploads] = useState(false)
   /** Why the files last chosen cannot be shared. */
   const [refusal, setRefusal] = useState<string | null>(null)
   const [expiresIn, setExpiresIn] = useState<ExpiresIn>(86400)
@@ -56,6 +62,7 @@ export default function UploadPage() {
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' })
   /** Records whose content did not arrive, by id, with their owner tokens. */
   const unsent = useRef(new Map<string, string>())
+  const { state } = useSession()
   const account = useAccount()
   // An opened field left empty means no password.
   const shortPassword = Boolean(password) && passwordTooShort(password!)
@@ -63,11 +70,16 @@ export default function UploadPage() {
   useLeaveWarning(phase.kind === 'working')
 
   useEffect(() => {
-    // Without an answer the server still refuses a file over its limit.
-    serverInfo().then(
-      (info) => setLimit(info.maxFileBytes),
-      () => {},
-    )
+    // Without an answer the server still refuses what it does not take.
+    serverInfo()
+      .then((info) => {
+        setLimit(info.maxFileBytes)
+        setAccountUploads(info.accountUploads)
+      })
+      .catch(() => {})
+      .finally(() => setAsked(true))
+    const late = setTimeout(() => setAsked(true), 1000)
+    return () => clearTimeout(late)
   }, [])
 
   /** Several files go up as one zip, shown here by its name and size. */
@@ -124,7 +136,14 @@ export default function UploadPage() {
       unsent.current.delete(share.id)
       setPhase({ kind: 'done', share })
     } catch (error) {
-      setPhase({ kind: 'error', message: describeError(error, 'upload') })
+      if (error instanceof ApiError && error.code === 'unauthenticated') {
+        // The session ended since the file was chosen. The form waits behind
+        // the sign-in as it was.
+        setAccountUploads(true)
+        setPhase({ kind: 'pick' })
+      } else {
+        setPhase({ kind: 'error', message: describeError(error, 'upload') })
+      }
     }
     void discardUnsent()
   }
@@ -194,6 +213,12 @@ export default function UploadPage() {
         </section>
       )
     default:
+      if (!asked)
+        return <div className="card placeholder-card" aria-busy="true" />
+      if (accountUploads && state.status === 'signed-out')
+        return <SignInPage reason="Sharing files here needs an account." />
+      // A sign-in form would say that this browser is signed out.
+      if (accountUploads && state.status === 'unchecked') return null
       return (
         <section key="pick" className="card stack enter">
           {upload ? (

@@ -13,11 +13,15 @@ import { CodeField, PasswordField } from '../ui/form.tsx'
 import { ShieldIcon, UserIcon } from '../ui/icons.tsx'
 import { useRouter } from '../ui/router.ts'
 
-/**
- * Signs in, with the second step when the account has one. then names the
- * page to show afterwards; without it the page shown stays.
- */
-export default function SignInPage({ then }: { then?: string }) {
+interface SignInPageProps {
+  /** The page to show afterwards; without it the page shown stays. */
+  then?: string
+  /** Why the page shown asks for a sign-in. */
+  reason?: string
+}
+
+/** Signs in, with the second step when the account has one. */
+export default function SignInPage({ then, reason }: SignInPageProps) {
   const { setAccount, setNotice } = useSession()
   const { navigate } = useRouter()
   const [pending, setPending] = useState<PendingSignIn | null>(null)
@@ -101,7 +105,7 @@ export default function SignInPage({ then }: { then?: string }) {
 
   return (
     <section key="password" className="card stack enter">
-      <Hero icon={<UserIcon />} title="Sign in" />
+      <Hero icon={<UserIcon />} title="Sign in" text={reason} />
       <form className="stack" onSubmit={submit}>
         <label className="field">
           <span id="username-label">Username</span>

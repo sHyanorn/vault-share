@@ -101,6 +101,7 @@ func run() error {
 		WebDir:         cfg.WebDir,
 		AccountKey:     accountKey,
 		SignupClosed:   cfg.SignupClosed,
+		AccountUploads: cfg.AccountUploads,
 		MaxAccounts:    cfg.MaxAccounts,
 		Health:         checker.Check,
 	})

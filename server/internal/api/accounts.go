@@ -361,6 +361,9 @@ func writeSession(w http.ResponseWriter, status int, resp sessionResponse) {
 type serverInfo struct {
 	// MaxFileBytes is the largest ciphertext a create accepts.
 	MaxFileBytes int64 `json:"max_file_bytes"`
+	// Uploads tells who may upload: "open" is everyone, "accounts" only
+	// signed-in users.
+	Uploads string `json:"uploads"`
 }
 
 // currentHandler describes the signed-in account and returns the device key.

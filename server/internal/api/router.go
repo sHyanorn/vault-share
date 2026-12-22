@@ -46,6 +46,9 @@ type Options struct {
 	AccountKey []byte
 	// SignupClosed refuses new accounts; existing ones still sign in.
 	SignupClosed bool
+	// AccountUploads lets only signed-in users create a file. Everything else
+	// about a file needs its link or its owner token and no account.
+	AccountUploads bool
 	// MaxAccounts caps the number of accounts.
 	MaxAccounts int
 	// Health reports why vaultd cannot serve, or nil; /healthz answers 503
@@ -123,9 +126,15 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		issuer:       opts.Host,
 		signup:       !opts.SignupClosed,
 		maxAccounts:  opts.MaxAccounts,
-		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes},
+		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes, Uploads: "open"},
 		now:          now,
 		log:          opts.Logger,
+	}
+
+	create := h.create
+	if opts.AccountUploads {
+		a.server.Uploads = "accounts"
+		create = a.withSession(h.create)
 	}
 
 	r := chi.NewRouter()
@@ -143,7 +152,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		r.Use(rateLimit(newLimiterSet(limits.General, now)))
 		r.NotFound(notFound)
 		r.MethodNotAllowed(methodNotAllowed)
-		r.With(rateLimit(newLimiterSet(limits.Create, now))).Post("/files", h.create)
+		r.With(rateLimit(newLimiterSet(limits.Create, now))).Post("/files", create)
 		r.Put("/files/{id}/content", h.upload)
 		r.Get("/files/{id}/meta", h.meta)
 		r.With(rateLimit(newLimiterSet(limits.Download, now))).Post("/files/{id}/download", h.download)

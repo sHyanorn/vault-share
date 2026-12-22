@@ -48,6 +48,7 @@ func TestLoadOverrides(t *testing.T) {
 		"VAULT_LOG_LEVEL":       "debug",
 		"VAULT_TRUSTED_PROXIES": "10.0.0.0/8, 192.168.1.5",
 		"VAULT_SIGNUP":          "closed",
+		"VAULT_UPLOADS":         "accounts",
 		"VAULT_MAX_ACCOUNTS":    "25",
 	}))
 	if err != nil {
@@ -65,6 +66,7 @@ func TestLoadOverrides(t *testing.T) {
 		LogLevel:       slog.LevelDebug,
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.168.1.5/32")},
 		SignupClosed:   true,
+		AccountUploads: true,
 		MaxAccounts:    25,
 	}
 	if !reflect.DeepEqual(cfg, want) {
@@ -93,6 +95,7 @@ func TestLoadInvalid(t *testing.T) {
 		"VAULT_TRUSTED_PROXIES": "10.0.0.0/8, proxy",
 		"VAULT_STORAGE":         "tape",
 		"VAULT_SIGNUP":          "invite",
+		"VAULT_UPLOADS":         "closed",
 		"VAULT_MAX_ACCOUNTS":    "0",
 	}
 	for name, value := range cases {
