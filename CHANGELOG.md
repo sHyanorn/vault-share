@@ -42,7 +42,9 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ### Operators
 
-- `vaultd invite` prints a link that makes one account, `vaultd accounts` lists the accounts and the open invitations, and `vaultd remove` ends an account with its files or takes an invitation back. Any other argument is an error, where vaultd used to ignore it (ab6bf90; D049).
+- `vaultd invite` prints a link that makes one account, `vaultd accounts` lists the accounts and the open invitations, and `vaultd remove` ends an account with its files or takes an invitation back. Any other argument is an error, where vaultd used to ignore it (ab6bf90, 5130ea1, d1032b2; D049).
+- A link whose # arrived as `%23` no longer leaves its key in Caddy's error log while vaultd is down. A Caddyfile of your own, or a log with an output of its own, needs the filter of `log default` (ab30545; F75).
+- docs/OPERATIONS.md says what an account's files leave behind for a while after `vaultd remove`, and what a return to an older version means (d505633).
 - The README's steps and `.env.example` start with sign-ups closed and an invitation for the operator (9d14e3c; D049).
 - The README has a section on putting vault-share on a server, from the domain to an upgrade, and CI runs its commands (daeae0c).
 - `VAULT_UPLOADS=accounts` lets only signed-in users upload; downloads still need no account. The default, `open`, changes nothing. Together with `VAULT_SIGNUP=closed` it keeps strangers from filling the disk (f70f2b3; D047).
