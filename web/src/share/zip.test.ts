@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decryptMetadata,
@@ -14,7 +14,7 @@ import { collect, randomBytes, streamOf } from '../crypto/testutil.ts'
 import * as api from './api.ts'
 import { parseLocation } from './link.ts'
 import { uploadFile } from './share.ts'
-import { packFiles } from './zip.ts'
+import { packFiles, type Chosen } from './zip.ts'
 
 vi.mock('./api.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api.ts')>()),
@@ -37,12 +37,24 @@ async function unzip(zip: Uint8Array) {
     await writeFile(join(dir, 'in.zip'), zip)
     execFileSync('unzip', ['-q', 'in.zip', '-d', 'out'], { cwd: dir })
     const files = new Map<string, Uint8Array>()
-    for (const name of await readdir(join(dir, 'out')))
-      files.set(name, new Uint8Array(await readFile(join(dir, 'out', name))))
+    const out = join(dir, 'out')
+    for (const entry of await readdir(out, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile()) continue
+      const path = join(entry.parentPath, entry.name)
+      files.set(relative(out, path), new Uint8Array(await readFile(path)))
+    }
     return files
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/** The files as chosen without a folder. */
+function plain(...files: File[]): Chosen[] {
+  return files.map((file) => ({ file, path: file.name }))
 }
 
 /**
@@ -50,7 +62,7 @@ async function unzip(zip: Uint8Array) {
  * received and what the link's key opens: the metadata and the zip.
  */
 async function share(
-  files: File[],
+  files: Chosen[],
   readBody = (body: ReadableStream<Uint8Array>) => collect(body),
 ) {
   vi.mocked(api.createFile).mockResolvedValue({
@@ -82,17 +94,19 @@ async function share(
 describe('packFiles', () => {
   it('leaves a single file as it is', () => {
     const file = new File(['notes'], 'notes.txt', { type: 'text/plain' })
-    expect(packFiles([file])).toBe(file)
+    expect(packFiles(plain(file))).toBe(file)
   })
 
   it('shares several files as one zip that unzip opens to the same names and bytes', async () => {
     const report = randomBytes(5_000)
     const photo = randomBytes(2_000)
-    const { request, sent, meta, zip } = await share([
-      new File([report], 'report.pdf', { type: 'application/pdf' }),
-      new File([photo], 'photo.jpg', { type: 'image/jpeg' }),
-      new File([], 'empty.txt'),
-    ])
+    const { request, sent, meta, zip } = await share(
+      plain(
+        new File([report], 'report.pdf', { type: 'application/pdf' }),
+        new File([photo], 'photo.jpg', { type: 'image/jpeg' }),
+        new File([], 'empty.txt'),
+      ),
+    )
     expect(meta).toEqual({
       name: 'report.pdf and 2 more.zip',
       type: 'application/zip',
@@ -123,7 +137,7 @@ describe('packFiles', () => {
     }
     let openedAtFirstChunk = true
     const { request, sent, zip } = await share(
-      [new File(parts, 'large.bin'), new Watched([last], 'last.txt')],
+      plain(new File(parts, 'large.bin'), new Watched([last], 'last.txt')),
       async (body) => {
         const reader = body.getReader()
         const first = (await reader.read()).value!
@@ -148,7 +162,7 @@ describe('packFiles', () => {
     const files = ['a.txt', 'a.txt', 'A.TXT', 'a'].map(
       (name, i) => new File([`file ${i}`], name),
     )
-    const zip = await collect(packFiles(files).stream())
+    const zip = await collect(packFiles(plain(...files)).stream())
     const text = new TextEncoder()
     expect(await unzip(zip)).toEqual(
       new Map([
@@ -158,5 +172,73 @@ describe('packFiles', () => {
         ['a', text.encode('file 3')],
       ]),
     )
+  })
+
+  /** Packs files with the paths given, each holding its own path. */
+  async function pack(...paths: string[]) {
+    const upload = packFiles(
+      paths.map((path) => ({
+        file: new File([path], path.split('/').at(-1)!),
+        path,
+      })),
+    )
+    const zip = await collect(upload.stream())
+    expect(zip).toHaveLength(upload.size)
+    const files = await unzip(zip)
+    return {
+      name: upload.name,
+      type: upload.type,
+      files: Object.fromEntries(
+        [...files].map(([name, bytes]) => [
+          name,
+          new TextDecoder().decode(bytes),
+        ]),
+      ),
+    }
+  }
+
+  it('keeps the paths inside a folder and names the zip after it', async () => {
+    expect(await pack('trip/a.jpg', 'trip/day 2/b.jpg')).toEqual({
+      name: 'trip.zip',
+      type: 'application/zip',
+      files: {
+        'trip/a.jpg': 'trip/a.jpg',
+        'trip/day 2/b.jpg': 'trip/day 2/b.jpg',
+      },
+    })
+    // A folder of one file is still a folder.
+    expect((await pack('trip/a.jpg')).files).toEqual({
+      'trip/a.jpg': 'trip/a.jpg',
+    })
+  })
+
+  it('packs a folder and files chosen together', async () => {
+    expect(await pack('trip/a.jpg', 'trip/b.jpg', 'notes.txt')).toMatchObject({
+      name: 'trip and 1 more.zip',
+      files: { 'trip/b.jpg': 'trip/b.jpg', 'notes.txt': 'notes.txt' },
+    })
+  })
+
+  it('numbers a repeated name inside its folder, before its extension', async () => {
+    const { files } = await pack(
+      'v1.0/readme',
+      'v1.0/README',
+      'v1.0/a.txt',
+      'V1.0/a.txt',
+    )
+    expect(files).toEqual({
+      'v1.0/readme': 'v1.0/readme',
+      'v1.0/README (2)': 'v1.0/README',
+      'v1.0/a.txt': 'v1.0/a.txt',
+      'V1.0/a (2).txt': 'V1.0/a.txt',
+    })
+  })
+
+  // Unpacked, a file and a folder cannot share a name.
+  it('renames a file that has the name of a folder', async () => {
+    expect((await pack('Trip', 'trip/a.jpg')).files).toEqual({
+      'Trip (2)': 'Trip',
+      'trip/a.jpg': 'trip/a.jpg',
+    })
   })
 })
