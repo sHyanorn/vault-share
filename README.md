@@ -79,7 +79,7 @@ END
 docker compose up --build -d
 ```
 
-Open the page and create an account for each person who may upload. Then close sign-ups:
+Create an account for each person who may upload, and close sign-ups at once. Until then anyone who reaches the server can sign up too:
 
 ```bash
 echo VAULT_SIGNUP=closed >> .env
@@ -90,11 +90,11 @@ docker compose up -d
 - **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
 - **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts.
 
-The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a disk that fills up and older deployments.
+The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a full disk and older deployments.
 
 ## Develop
 
-Development needs Go 1.27.5 or later and Node 22.12 or later. From the clone:
+Development needs Go 1.27.5 and Node 22.12 or later. From the clone:
 
 ```bash
 (cd server && go test -race ./...)
@@ -104,7 +104,7 @@ cd web && npm ci && npm test && npm run dev
 
 Vite serves the page at <http://localhost:5173> and passes its API requests to vaultd on port 8080; `kill %1` stops vaultd afterwards.
 
-With the stack running, these commands in `web/` install Chromium for Playwright (once) and run the end-to-end tests against `https://localhost`, or the address in `E2E_BASE_URL`. They leave out the damaged-download and streamed-download tests, which each need a fresh vaultd and run in CI's browsers job:
+With the stack running, these commands in `web/` install Chromium for Playwright and run the end-to-end tests against `https://localhost`, or the address in `E2E_BASE_URL`. They leave out the damaged-download and streamed-download tests, which each need a fresh vaultd and run in CI's browsers job:
 
 ```bash
 npx playwright install chromium

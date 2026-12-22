@@ -127,7 +127,7 @@ Sharing needs no account, so closing sign-ups alone stops no upload.
 
 A recipient never needs an account.
 
-**The first account.** vaultd has no command that creates one. Start with sign-ups open, open the page and create your account and those of the people who should have one. Then set `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d` again. Until then anyone who finds the address can sign up too, and vaultd has no way to remove another person's account. To add someone later, open sign-ups again for as long as it takes.
+**The first account.** vaultd has no command that creates one. Start with sign-ups open, open the page and create your account and those of the people who should have one. Then set `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d` again. Until then anyone who reaches the server can sign up too, and vaultd has no way to remove another person's account. Do it right after the first start: the certificate puts the name into public logs, which are searched within minutes. Better still, let the firewall in front of the server admit only your own address to port 443 until sign-ups are closed; port 80 must stay open, since Let's Encrypt checks the name there. To add someone later, open sign-ups again in the same way.
 
 ## Account cap
 
