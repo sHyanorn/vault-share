@@ -846,3 +846,24 @@ func TestSignOutFinishesAfterHangUp(t *testing.T) {
 		t.Errorf("a session after its sign-out: %d", status)
 	}
 }
+
+// The upload page learns the file limit from the answer about the session,
+// with one and without.
+func TestSessionAnswersNameTheFileLimit(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	for _, want := range []int{http.StatusUnauthorized, http.StatusOK} {
+		status, body := b.send(http.MethodGet, "/api/v1/session", nil, nil)
+		var got serverInfo
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if status != want || got.MaxFileBytes != maxTestFileBytes {
+			t.Errorf("GET /session: %d %s, want %d with max_file_bytes %d", status, body, want, maxTestFileBytes)
+		}
+		if want == http.StatusUnauthorized && !strings.Contains(string(body), `"code":"unauthenticated"`) {
+			t.Errorf("without a session: %s", body)
+		}
+		b.signup(newCreds("alice"))
+	}
+}

@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -837,24 +839,40 @@ func TestGrantedDownloadSurvivesCleanup(t *testing.T) {
 	}
 }
 
-type failingBlobs struct{ blob.Store }
-
-func (failingBlobs) Put(context.Context, string, int64, io.Reader) error {
-	return errors.New("disk full")
+type failingBlobs struct {
+	blob.Store
+	err error
 }
 
+func (f failingBlobs) Put(context.Context, string, int64, io.Reader) error {
+	return f.err
+}
+
+// The answer to a full disk names the cause, since the sender can act on it.
 func TestStorageFailureIsNotTheClientsFault(t *testing.T) {
-	var logs bytes.Buffer
-	e := newEnvWith(t, func(o *Options) {
-		o.Blobs = failingBlobs{o.Blobs}
-		o.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
-	})
-	sh := e.create(100, 1, 3600)
-	if status := e.upload(sh, sh.owner, sh.content); status != http.StatusInternalServerError {
-		t.Errorf("storage failure: %d", status)
-	}
-	if !strings.Contains(logs.String(), "disk full") {
-		t.Errorf("storage failure not logged: %s", logs.String())
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{errors.New("input/output error"), http.StatusInternalServerError, "internal"},
+		{&fs.PathError{Op: "write", Path: "tmp/upload", Err: syscall.ENOSPC}, http.StatusServiceUnavailable, "capacity"},
+		{&fs.PathError{Op: "write", Path: "tmp/upload", Err: syscall.EDQUOT}, http.StatusServiceUnavailable, "capacity"},
+	} {
+		var logs bytes.Buffer
+		e := newEnvWith(t, func(o *Options) {
+			o.Blobs = failingBlobs{o.Blobs, tc.err}
+			o.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		})
+		sh := e.create(100, 1, 3600)
+		status, body := e.request(http.MethodPut, "/api/v1/files/"+sh.id+"/content", sh.content,
+			map[string]string{"Authorization": "Bearer " + sh.owner}, nil)
+		if status != tc.status || !strings.Contains(string(body), `"`+tc.code+`"`) {
+			t.Errorf("%v: %d %s", tc.err, status, body)
+		}
+		if !strings.Contains(logs.String(), tc.err.Error()) {
+			t.Errorf("%v not logged: %s", tc.err, logs.String())
+		}
 	}
 }
 

@@ -24,10 +24,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, newErrorBody(code, message))
+}
+
+func newErrorBody(code, message string) errorBody {
 	var body errorBody
 	body.Error.Code = code
 	body.Error.Message = message
-	writeJSON(w, status, body)
+	return body
 }
 
 // internalError logs err, the one place it is logged, and answers without

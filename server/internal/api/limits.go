@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -135,10 +136,11 @@ func (s *limiterSet) allow(key string) bool {
 }
 
 // take spends n tokens from key's bucket if they are there now, and returns
-// a function that gives them back.
-func (s *limiterSet) take(key string, n int64) (refund func(), ok bool) {
+// a function that gives them back. Refused, it returns how long until they
+// are there; n must not exceed the bucket.
+func (s *limiterSet) take(key string, n int64) (refund func(), wait time.Duration, ok bool) {
 	if n > int64(s.burst) {
-		return nil, false
+		return nil, rate.InfDuration, false
 	}
 	s.mu.Lock()
 	now := s.now()
@@ -146,15 +148,20 @@ func (s *limiterSet) take(key string, n int64) (refund func(), ok bool) {
 	s.mu.Unlock()
 	r := lim.ReserveN(now, int(n)) // #nosec G115 -- n is at most s.burst, an int
 	if !r.OK() {
-		return nil, false
+		return nil, rate.InfDuration, false
 	}
-	if r.DelayFrom(now) > 0 {
+	if wait := r.DelayFrom(now); wait > 0 {
 		r.CancelAt(now)
-		return nil, false
+		return nil, wait, false
 	}
 	// CancelAt only reverses a reservation when given a time at or before
 	// the reservation's own, so the refund reuses now.
-	return func() { r.CancelAt(now) }, true
+	return func() { r.CancelAt(now) }, 0, true
+}
+
+// retryAfter is wait as a Retry-After header, in whole seconds.
+func retryAfter(wait time.Duration) string {
+	return strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10)
 }
 
 // inProgress counts each client's transfers of one direction in progress.
@@ -188,11 +195,11 @@ func (p *inProgress) start(key string) (done func(), ok bool) {
 
 // rateLimit answers 429 once the client's bucket is empty.
 func rateLimit(set *limiterSet) func(http.Handler) http.Handler {
-	retryAfter := strconv.Itoa(int(max(1, time.Duration(float64(time.Second)/float64(set.limit)).Seconds())))
+	oneToken := retryAfter(time.Duration(float64(time.Second) / float64(set.limit)))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !set.allow(bucketFrom(r.Context())) {
-				w.Header().Set("Retry-After", retryAfter)
+				w.Header().Set("Retry-After", oneToken)
 				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 				return
 			}

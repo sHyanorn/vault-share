@@ -47,6 +47,7 @@ type accounts struct {
 	issuer      string
 	signup      bool
 	maxAccounts int
+	server      serverInfo
 	now         func() time.Time
 	log         *slog.Logger
 }
@@ -354,14 +355,34 @@ func writeSession(w http.ResponseWriter, status int, resp sessionResponse) {
 	writeJSON(w, status, resp)
 }
 
+// serverInfo is what the upload page needs before a file is chosen. The
+// answer to GET /session carries it with and without a session, so the page
+// learns both in one request.
+type serverInfo struct {
+	// MaxFileBytes is the largest ciphertext a create accepts.
+	MaxFileBytes int64 `json:"max_file_bytes"`
+}
+
 // currentHandler describes the signed-in account and returns the device key.
 func (a *accounts) currentHandler(w http.ResponseWriter, r *http.Request) {
 	s := sessionFrom(r.Context())
-	writeSession(w, http.StatusOK, sessionResponse{
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		sessionResponse
+		serverInfo
+	}{sessionResponse{
 		Username:  s.user.Username,
 		DeviceKey: a.deviceKey(s.token),
 		TOTP:      s.user.TOTPSecret != nil,
-	})
+	}, a.server})
+}
+
+func (a *accounts) noSession(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusUnauthorized, struct {
+		errorBody
+		serverInfo
+	}{unauthenticatedBody(), a.server})
 }
 
 // logoutHandler ends the session the request carries, if any, even when the

@@ -123,6 +123,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		issuer:       opts.Host,
 		signup:       !opts.SignupClosed,
 		maxAccounts:  opts.MaxAccounts,
+		server:       serverInfo{MaxFileBytes: opts.MaxFileBytes},
 		now:          now,
 		log:          opts.Logger,
 	}
@@ -163,7 +164,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		r.With(login).Delete("/account/totp", a.withSession(a.totpDisableHandler))
 		r.Get("/account/files", a.withSession(h.keptFiles))
 		r.Put("/account/files/{id}", a.withSession(h.keepFile))
-		r.Get("/session", a.withSession(a.currentHandler))
+		r.Get("/session", a.withSessionOr(a.currentHandler, a.noSession))
 		r.Delete("/session", a.logoutHandler)
 	})
 
