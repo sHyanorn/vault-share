@@ -872,6 +872,23 @@ def slow_headers(c, limit=90):
     return None
 
 
+def check_stalled_upload(t):
+    """The reason must reach the sender through a proxy with timeouts of its own."""
+    _, share = t.create(size=1 << 20)
+    if not share:
+        t.ok(False, "a file for the stalled upload is created")
+        return
+    with t.c.raw_socket() as sock:
+        sock.settimeout(90)
+        sock.sendall(f"PUT {API}/{share.id}/content HTTP/1.1\r\nHost: {t.c.host}\r\n"
+                     f"Authorization: Bearer {share.owner}\r\nContent-Length: {1 << 20}\r\n\r\n".encode()
+                     + share.content[:1000])
+        resp = http.client.HTTPResponse(sock)
+        resp.begin()
+        r = Response(resp.status, resp.headers, resp.read())
+    t.ok(r.status == 400 and r.code == "stalled", "an upload that stalls is told so", f"{r.status} {r.code}")
+
+
 CHECKS = [
     ("tls", check_tls), ("redirect", check_redirect), ("headers", check_headers), ("page", check_page),
     ("cache", check_cache), ("cors", check_cors), ("cross-site", check_cross_site), ("methods", check_methods),
@@ -880,6 +897,7 @@ CHECKS = [
     ("lockout", check_lockout), ("accounts", check_accounts), ("totp", check_totp),
     ("account-files", check_account_files), ("rate-limit", check_rate_limit), ("framing", check_framing),
     ("host", check_host), ("slow-headers", check_slow_headers),
+    ("stalled-upload", check_stalled_upload),
 ]
 
 
