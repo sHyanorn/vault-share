@@ -177,6 +177,8 @@ async function checkFragment(context) {
   const [download] = await Promise.all([recipient.waitForEvent('download'), button.click()])
   const saved = fs.readFileSync(await download.path())
   ok(saved.equals(content), 'the download decrypts to the original bytes')
+  // Until the server has the confirmation, the browser asks before a reload.
+  await recipient.getByText('Downloaded.').waitFor()
   await recipient.reload()
   await recipient.getByText('This file is no longer available').waitFor()
   ok(true, 'after its one permitted download the link shows the file as gone')
