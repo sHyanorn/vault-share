@@ -13,6 +13,12 @@ describe('describeError', () => {
       expect(describeError(new ApiError(400, code!), 'upload')).toContain(limit)
   })
 
+  it('says that the service is full', () => {
+    expect(describeError(new ApiError(503, 'capacity'), 'upload')).toBe(
+      'The service is full right now. Try again later.',
+    )
+  })
+
   it('says that a failed stream may have left part of the file', () => {
     const kept =
       'The browser may have kept an incomplete part of the file in your downloads folder. Delete it.'
