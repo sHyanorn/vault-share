@@ -197,21 +197,53 @@ func Charge(sizeBytes int64, metaLen int) int64 {
 	return sizeBytes + int64(metaLen) + RecordOverhead
 }
 
-// CreateFile inserts the record if its charge fits the quota and, together
-// with the charges of the records that wait for their content, the room the
-// storage has left; it reports whether it did. The checks and the insert are
-// one statement, which SQLite runs under its write lock, so concurrent
-// creates cannot overshoot.
-func (s *Store) CreateFile(ctx context.Context, f File, quota, room int64) (bool, error) {
+// Admission is what a create found and whether it went through.
+type Admission struct {
+	Created bool
+	// Used is what all records are charged against the quota.
+	Used int64
+	// Room is what the storage has left for new records: its free space less
+	// the charges of the records that wait for their content.
+	Room int64
+}
+
+// CreateFile inserts the record if its charge fits the quota and the room the
+// storage has left. free tells the storage's free space, counting uploads in
+// progress as not yet written. It is asked inside the transaction that adds
+// up the waiting records and inserts, which holds SQLite's write lock: no
+// upload can be marked as arrived in between, and concurrent creates cannot
+// overshoot.
+func (s *Store) CreateFile(ctx context.Context, f File, quota int64, free func() (int64, error)) (Admission, error) {
+	var a Admission
 	charge := Charge(f.SizeBytes, len(f.MetaCiphertext))
-	return s.changed(s.db.ExecContext(ctx, `
-		INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
-			downloads_left, expires_at, created_at, charge)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
-		WHERE (SELECT charged FROM usage WHERE id = 1) + ? <= ?
-			AND (SELECT COALESCE(SUM(charge), 0) FROM files WHERE uploaded_at IS NULL) + ? <= ?`,
-		f.ID, f.SizeBytes, f.MetaCiphertext, f.AuthKey, f.OwnerTokenHash,
-		f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge, charge, quota, charge, room))
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var reserved int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT charged, (SELECT COALESCE(SUM(charge), 0) FROM files WHERE uploaded_at IS NULL)
+			FROM usage WHERE id = 1`).Scan(&a.Used, &reserved); err != nil {
+			return err
+		}
+		space, err := free()
+		if err != nil {
+			return fmt.Errorf("free space: %w", err)
+		}
+		a.Room = space - reserved
+		if a.Used+charge > quota || charge > a.Room {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
+				downloads_left, expires_at, created_at, charge)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			f.ID, f.SizeBytes, f.MetaCiphertext, f.AuthKey, f.OwnerTokenHash,
+			f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge)
+		a.Created = err == nil
+		return err
+	})
+	if err != nil {
+		return Admission{}, err
+	}
+	return a, nil
 }
 
 // Usage is the storage currently charged against the quota.

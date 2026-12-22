@@ -139,24 +139,44 @@ func (d *Disk) Sweep(_ context.Context, before time.Time) error {
 
 // Room adds what the uploads in progress have written to the space that is
 // free: their records are counted whole, so the caller would otherwise count
-// those bytes twice.
+// those bytes twice. The uploads go on meanwhile, so each counts with the
+// smaller of its sizes before and after the free space was read, and one that
+// ended in between not at all. What is left of a stopped vaultd's uploads is
+// gone by then: vaultd drops it at its start.
 func (d *Disk) Room(context.Context) (int64, error) {
+	before, err := d.partialSizes()
+	if err != nil {
+		return 0, err
+	}
 	free, err := diskspace.Free(d.dir)
 	if err != nil {
 		return 0, err
 	}
-	room := int64(min(free, math.MaxInt64/2)) // #nosec G115 -- bounded above
-	entries, err := fs.ReadDir(d.root.FS(), tmpDir)
+	after, err := d.partialSizes()
 	if err != nil {
 		return 0, err
 	}
+	room := int64(min(free, math.MaxInt64/2)) // #nosec G115 -- bounded above
+	for name, size := range before {
+		room += min(size, after[name])
+	}
+	return room, nil
+}
+
+// partialSizes is the size of each file an upload is being written to.
+func (d *Disk) partialSizes() (map[string]int64, error) {
+	entries, err := fs.ReadDir(d.root.FS(), tmpDir)
+	if err != nil {
+		return nil, err
+	}
+	sizes := make(map[string]int64, len(entries))
 	for _, entry := range entries {
 		// An upload may end meanwhile and take its file with it.
 		if info, err := entry.Info(); err == nil {
-			room += info.Size()
+			sizes[entry.Name()] = info.Size()
 		}
 	}
-	return room, nil
+	return sizes, nil
 }
 
 // Check creates and removes a file where uploads are written. A stat would
