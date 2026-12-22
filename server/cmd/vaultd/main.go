@@ -54,6 +54,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("blob store: %w", err)
 	}
+	// No upload runs yet, so every partial one was left by a vaultd that
+	// stopped. It would count as room for new uploads (blob.Disk.Room). Files
+	// dated after now, by a clock set back since, go too.
+	if err := blobs.Sweep(ctx, time.Now().AddDate(100, 0, 0)); err != nil {
+		return fmt.Errorf("drop partial uploads: %w", err)
+	}
 	dbPath := filepath.Join(cfg.DataDir, "vault.db")
 	st, err := openDatabase(ctx, dbPath, blobs)
 	if err != nil {
