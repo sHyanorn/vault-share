@@ -336,6 +336,7 @@
 - On a full disk the database takes no writes, so a download could not be granted either; uploads therefore stop before that point. 128 of the 144 MiB are the floor of the health check (D033). The other 16 are for the database, which goes on growing by its write-ahead log and the audit log: at the floor itself, uploads that fill the disk turned the check to 503 within 1,500 refused downloads, and a load balancer or a restart rule would then take the downloads offline. They hold about 90,000 audit entries, so a disk that stays full for longer than that can still turn the check to 503
 - For the operator: vaultd logs a warning at the start when the disk fills up before the quota does, and for each refused create which limit it met, with the use and the limit of the quota, or the room that the waiting records leave on the disk
 - S3: no request tells the free space of a bucket, so only the quota applies there, and vaultd does not warn at the start
+- For a moment after an upload ends, its partial file is gone and its record is not yet marked as arrived, so it counts twice and a create that would fit can be refused: 9 of 144 creates of 5 MiB on a nearly full disk with 12 uploads ending. The error is on the safe side, and the next attempt goes through
 - Trade-off: a disk of 300 MB takes no file of 200 MB any more, though it would fit. Other programs can still fill the disk during an upload, which then ends with the same answer (D044)
 
 ## D047 Uploads for accounts only
