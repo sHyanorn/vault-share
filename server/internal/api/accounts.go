@@ -46,6 +46,7 @@ type accounts struct {
 	// issuer names the service in authenticator apps.
 	issuer      string
 	signup      bool
+	signups     *limiterSet
 	maxAccounts int
 	server      serverInfo
 	now         func() time.Time
@@ -57,6 +58,9 @@ type signupRequest struct {
 	Salt      string `json:"salt"`
 	Auth      string `json:"auth"`
 	SealedKey string `json:"sealed_key"`
+	// Invitation is the token of an invitation. It makes the account whether
+	// sign-ups are open or closed.
+	Invitation string `json:"invitation,omitempty"`
 }
 
 type sessionResponse struct {
@@ -76,12 +80,27 @@ type sessionResponse struct {
 }
 
 func (a *accounts) signupHandler(w http.ResponseWriter, r *http.Request) {
-	if !a.signup {
+	var req signupRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	budget := bucketFrom(ctx)
+	var invitation []byte
+	switch {
+	case req.Invitation != "":
+		var ok bool
+		if invitation, ok = a.openInvitation(w, r, req.Invitation); !ok {
+			return
+		}
+		// Colleagues behind one address each bring a budget of their own,
+		// which bounds the names one invitation can try (D049).
+		budget = "invitation|" + string(invitation)
+	case !a.signup:
 		writeError(w, http.StatusForbidden, "signup_closed", "sign-up is closed")
 		return
 	}
-	var req signupRequest
-	if !decodeJSON(w, r, &req) {
+	if !a.signups.admit(w, budget) {
 		return
 	}
 	salt, okSalt := decodeFixed(req.Salt, saltBytes)
@@ -95,14 +114,17 @@ func (a *accounts) signupHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "salt, auth and sealed_key must be base64url of 16, 32 and 60 bytes")
 		return
 	}
-	ctx := r.Context()
 	encoded, err := a.hasher.hash(ctx, auth)
 	if err != nil {
 		busy(w)
 		return
 	}
 	u := store.User{Username: req.Username, Salt: salt, AuthHash: encoded, SealedKey: sealed, CreatedAt: a.now()}
-	u.ID, err = a.store.CreateUser(ctx, u, a.maxAccounts)
+	if invitation != nil {
+		u.ID, err = a.store.CreateInvitedUser(ctx, u, a.maxAccounts, invitation)
+	} else {
+		u.ID, err = a.store.CreateUser(ctx, u, a.maxAccounts)
+	}
 	switch {
 	case errors.Is(err, store.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, "username_taken", "that username is taken")
@@ -111,7 +133,8 @@ func (a *accounts) signupHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "capacity", "no new accounts can be opened now")
 		return
 	case err != nil:
-		internalError(w, a.log, "create account", err)
+		// The invitation may have been used since it was checked.
+		a.refuseInvitation(w, err)
 		return
 	}
 	a.audit.RecordAccount(ctx, audit.AccountCreated, u.ID, clientFrom(ctx))

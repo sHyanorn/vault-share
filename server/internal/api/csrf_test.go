@@ -26,6 +26,7 @@ func TestCrossSiteRequestsCannotUseTheSession(t *testing.T) {
 	}{
 		{"sign-up", http.MethodPost, "/api/v1/account", signupRequest{Username: "planted",
 			Salt: encoding.EncodeToString(next.salt), Auth: encoding.EncodeToString(next.auth), SealedKey: encoding.EncodeToString(next.sealed)}},
+		{"invitation check", http.MethodPost, "/api/v1/account/invitation", invitationRequest{encoding.EncodeToString(randomBytes(16))}},
 		{"salt lookup", http.MethodPost, "/api/v1/account/salt", usernameRequest{Username: "alice"}},
 		// Login CSRF: signing the victim in to the attacker's account.
 		{"sign-in", http.MethodPost, "/api/v1/session", loginRequest{Username: "mallory", Auth: encoding.EncodeToString(mallory.auth)}},

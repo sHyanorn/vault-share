@@ -21,7 +21,8 @@ type Config struct {
 	// ListenAddr is the host:port the HTTP server binds to (VAULT_LISTEN_ADDR).
 	ListenAddr string
 	// BaseURL is the public origin the service is opened at, without a
-	// trailing slash (VAULT_BASE_URL). The server uses only its host name.
+	// trailing slash (VAULT_BASE_URL). The server uses only its host name, and
+	// the links of invitations begin with it.
 	BaseURL string
 	// Host is the host name of BaseURL, the only name the API answers for.
 	Host string
@@ -45,8 +46,8 @@ type Config struct {
 	Storage string
 	// S3 names the bucket when Storage is "s3" (VAULT_S3_*).
 	S3 S3
-	// SignupClosed refuses new accounts (VAULT_SIGNUP=closed); the default
-	// is open.
+	// SignupClosed refuses new accounts without an invitation
+	// (VAULT_SIGNUP=closed); the default is open.
 	SignupClosed bool
 	// AccountUploads lets only signed-in users upload (VAULT_UPLOADS=accounts);
 	// the default, open, lets everyone.
