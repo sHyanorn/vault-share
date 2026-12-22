@@ -146,6 +146,9 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		DownloadsLeft:  req.MaxDownloads,
 		ExpiresAt:      now.Add(time.Duration(req.ExpiresIn) * time.Second),
 		CreatedAt:      now,
+		// Set where uploads need an account: the record goes with it, also
+		// when the page could not add it to My files (D049).
+		UserID: sessionFrom(ctx).user.ID,
 	}
 	admission, err := h.store.CreateFile(ctx, f, h.quota, func() (int64, error) {
 		// On a full disk the database takes no writes, so downloads would
@@ -276,8 +279,9 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !marked {
-		// The claim keeps the record, so this is only a safety net. Should
-		// the delete fail, cleanup finds the content without a record.
+		// The account that holds the file ended during the upload, and the
+		// file expired with it (D049). Should the delete fail, cleanup takes
+		// the content.
 		if err := h.blobs.Delete(ctx, f.ID); err != nil {
 			h.log.Error("discard orphaned content", "id", f.ID, "err", err)
 		}

@@ -179,6 +179,8 @@ type File struct {
 	Uploaded       bool
 	// Received is how much content the last upload brought when it broke off.
 	Received int64
+	// UserID is the account that creates the file, or 0. GetFile leaves it out.
+	UserID int64
 }
 
 // Live reports whether the file can be downloaded at now.
@@ -233,10 +235,10 @@ func (s *Store) CreateFile(ctx context.Context, f File, quota int64, free func()
 		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
-				downloads_left, expires_at, created_at, charge)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				downloads_left, expires_at, created_at, charge, user_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0))`,
 			f.ID, f.SizeBytes, f.MetaCiphertext, f.AuthKey, f.OwnerTokenHash,
-			f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge)
+			f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge, f.UserID)
 		a.Created = err == nil
 		return err
 	})
@@ -281,10 +283,11 @@ func (s *Store) FileExists(ctx context.Context, id string) (bool, error) {
 }
 
 // MarkUploaded records that the content is stored. It reports false when the
-// record is gone or already marked.
+// record is gone, already marked or expired, as one is whose account ended
+// during the upload.
 func (s *Store) MarkUploaded(ctx context.Context, id string, at time.Time) (bool, error) {
 	return s.changed(s.db.ExecContext(ctx,
-		`UPDATE files SET uploaded_at = ? WHERE id = ? AND uploaded_at IS NULL`, at.Unix(), id))
+		`UPDATE files SET uploaded_at = ?1 WHERE id = ?2 AND uploaded_at IS NULL AND expires_at > ?1`, at.Unix(), id))
 }
 
 // SetReceived records how many bytes an upload brought before it broke off.
