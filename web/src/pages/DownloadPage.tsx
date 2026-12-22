@@ -5,6 +5,7 @@ import { formatBytes, formatExpiry, safeFileName } from '../share/format.ts'
 import { parseLocation, type ShareLocation } from '../share/link.ts'
 import { chooseSink, type Sink } from '../share/save.ts'
 import {
+  canStartOver,
   downloadShare,
   openShare,
   type Progress as ShareProgress,
@@ -12,6 +13,7 @@ import {
 } from '../share/share.ts'
 import { Button, Hero, Progress } from '../ui/controls.tsx'
 import { describeError } from '../ui/errors.ts'
+import { useLeaveWarning } from '../ui/leave.ts'
 import { CheckIcon, DownloadIcon, FileIcon, LinkOffIcon } from '../ui/icons.tsx'
 
 type Phase =
@@ -34,6 +36,8 @@ export default function DownloadPage() {
   const [attempt, setAttempt] = useState(0)
   const busy = useRef(false)
   const granted = useRef<number | null>(null)
+
+  useLeaveWarning(phase.kind === 'downloading')
 
   // A corrected link pasted into the same tab changes only the fragment.
   useEffect(() => {
@@ -123,7 +127,8 @@ export default function DownloadPage() {
         setPhase({ kind: 'unavailable' })
       } else {
         // After the last permitted download a retry would only get a 404,
-        // but the failure itself, such as a damaged file, is still reported.
+        // unless this browser can start the download over. The failure
+        // itself, such as a damaged file, is reported either way.
         setPhase({
           kind: 'failed',
           info,
@@ -131,7 +136,7 @@ export default function DownloadPage() {
             error,
             sink?.kind === 'stream' ? 'stream' : 'download',
           ),
-          retry: granted.current !== 0,
+          retry: granted.current !== 0 || canStartOver(info.id),
         })
       }
     } finally {
@@ -286,9 +291,11 @@ export default function DownloadPage() {
 
 function FileHero({ info }: { info: ShareInfo }) {
   const downloads =
-    info.downloadsLeft === 1
-      ? 'Last download'
-      : `${info.downloadsLeft} downloads left`
+    info.downloadsLeft === null
+      ? 'Download not finished'
+      : info.downloadsLeft === 1
+        ? 'Last download'
+        : `${info.downloadsLeft} downloads left`
   return (
     <Hero
       icon={<FileIcon />}

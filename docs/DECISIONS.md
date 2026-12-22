@@ -89,6 +89,7 @@
 - Update (2026-12-19): the token was spent once a transfer had written the last byte to the connection, while about the last 4 MiB, more through Caddy and HTTP/2, could still be in flight, so a cut there lost a one-download link, and for a file of 4 MiB or less any cut once its transfer had started did. The web client now confirms a download once its last record has decrypted, with `DELETE /api/v1/files/{id}/content?token=` and the download token as its only credential, and the token is spent then or when it expires; the share format and the crypto are unchanged. A client of 1.1.0 or before never confirms, so its file stays until the token expires, 3 hours and 5 minutes after it was issued, as a cut-off download's did, and is then removed as after a confirmation; a confirmation that fails is not sent again and leaves the token to expire the same way. Until the confirmation or the expiry the token's holder can fetch the ciphertext again, which the bound of ciphertext going out up to 6 hours and 5 minutes after its token was issued already covers
 - Update (2026-12-19): the 429 for transfers in progress carried no Retry-After header, unlike the 429 of the request budgets (D017). It now asks for 60 seconds, the longest a transfer that moves nothing keeps its place
 - Update (2026-12-19): a resumption from byte N read the content from its start and dropped the first N bytes while the transfer's deadline ran, so where S3 delivered less than N bytes a minute it failed before its first write, and a cut-off download could never be finished. The content is now opened at the offset: S3 is asked for `Range: bytes=N-`, and the disk store seeks
+- Update (2026-12-22): the web client keeps the token in the browser until the confirmation, so a tab closed halfway can start over; see D045
 
 ## D015 Browser transport for uploads and downloads
 - Date: 2026-11-06
@@ -315,6 +316,16 @@
 - Silent connections: a phone that leaves its network gets no error, the bytes only stop. After a minute without one the client gives the connection up and asks for the rest (D014), as vaultd ends such a transfer after the same minute
 - Caddy: since 2.11 Caddy drops a request body after a minute without a byte, the moment at which vaultd answers `stalled`, so a stalled upload got an empty 499, 502 or 504. `read_body_idle` is now 70 seconds: over HTTP/2 the answer arrives after 60 seconds, over HTTP/1.1, where Caddy holds it until the body ends, after 70
 - Trade-off: anyone can read the file limit without an account. A create one byte larger already showed it
+
+## D045 A download that did not finish starts over in the same browser
+- Date: 2026-12-22
+- Decision: a recipient who closed the tab halfway, or whose phone dropped it, lost a one-download link, since the count is taken when the token is issued (D014) while the token lived in the page alone. The browser now keeps the token, the encrypted metadata as the server sent it and the size of the ciphertext in localStorage, under `vault-share/download/{id}`, until the file has arrived whole, the server refuses the token, the file proves damaged, or the token expires, 3 hours and 5 minutes after it was asked for. Whoever opens the link in the same browser meanwhile sees "Download not finished" and downloads from the start with the same token, which takes no download from the link. Any other browser gets the 404 it got before. The server, the count and the share format are unchanged
+- The key stays in the link: neither it nor anything derived from it is stored, so the link is needed again, and for a protected file its password
+- Two tabs: a second request with a token ends the transfer still running (D014), so two tabs would keep interrupting each other. The tab that downloads holds a Web Lock, which the browser ends with the tab, and any other tab treats the link as if nothing were kept
+- Expired records go at the next page load of the site. A record nobody comes back to stays in the browser with a token the server no longer takes
+- Where storage is refused, as in some private windows, or Web Locks are missing, nothing is kept and a closed tab costs the download as before
+- The browser asks before a tab with an upload or a download under way is closed. Phones often close a tab without asking
+- Trade-off: on a shared computer the link in the browser's history opens an unfinished download for up to 3 hours and 5 minutes, where it used to be dead (THREAT_MODEL.md)
 
 ## D046 Free space is checked before an upload
 - Date: 2026-12-22

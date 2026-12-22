@@ -350,6 +350,127 @@ test('a failed upload deletes its record before the next try', async ({
   ])
 })
 
+/** Starts the download and waits until a part of it has arrived. */
+async function downloadPart(page: Page) {
+  await holdContent(page)
+  await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download' }).click(),
+  ])
+  await letThrough(page, 3 * 65_536)
+  await expect(page.getByRole('progressbar')).not.toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+}
+
+// The link allows one download, which is taken when the token is issued
+// (D014), so only the token kept in this browser can start it over (D045).
+test('a tab closed halfway does not lose a one-download link', async ({
+  page,
+  context,
+  browser,
+}) => {
+  const content = randomBytes(1 << 20)
+  const { link } = await share(page, 'closed.bin', content)
+  const key = link.split('#')[1]!
+  const sent: string[] = []
+  context.on('request', (request) =>
+    sent.push(
+      `${request.url()} ${JSON.stringify(request.headers())} ${request.postData()}`,
+    ),
+  )
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await expect(visit.getByText('Last download')).toBeVisible()
+  await downloadPart(visit)
+
+  // Meanwhile the link is used up for every other tab and browser.
+  const second = await context.newPage()
+  await second.goto(link)
+  await expect(second.getByText(gone)).toBeVisible()
+  await second.close()
+  const stored = await visit.evaluate(() =>
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+  )
+  expect(stored).toContain('vault-share/download/')
+  expect(stored).not.toContain(key)
+  await visit.close()
+  const stranger = await browser.newContext({ ignoreHTTPSErrors: true })
+  const other = await stranger.newPage()
+  await other.goto(link)
+  await expect(other.getByText(gone)).toBeVisible()
+  await stranger.close()
+
+  const again = await context.newPage()
+  await again.goto(link)
+  await expect(again.getByText('Download not finished')).toBeVisible()
+  expect((await download(again)).equals(content)).toBe(true)
+  await again.reload()
+  await expect(again.getByText(gone)).toBeVisible()
+  expect(await again.evaluate(() => Object.keys(localStorage))).toEqual([])
+  expect(sent.length).toBeGreaterThan(5)
+  for (const request of sent) expect(request).not.toContain(key)
+})
+
+test('any page load removes a kept download that has expired', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'vault-share/download/AAAAAAAAAAAAAAAAAAAAAA',
+      JSON.stringify({ token: 't', meta: 'm', size: 1, expires: Date.now() }),
+    ),
+  )
+  await page.goto('/signin')
+  await expect(page.getByLabel('Username')).toBeVisible()
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
+})
+
+test('the browser asks before a tab with a transfer under way closes', async ({
+  page,
+  context,
+}) => {
+  /** Whether closing page asks; the answer is to stay. */
+  const asks = async (page: Page) => {
+    let asked = false
+    page.once('dialog', async (dialog) => {
+      asked = dialog.type() === 'beforeunload'
+      await dialog.dismiss()
+    })
+    await page.close({ runBeforeUnload: true })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return asked
+  }
+  let letGo = () => {}
+  const held = new Promise<void>((resolve) => (letGo = resolve))
+  await page.route('**/content', async (route) => {
+    await held
+    await route.fallback()
+  })
+  await page.goto('/')
+  await page.setInputFiles('input[type=file]', {
+    name: 'asks.bin',
+    mimeType: 'application/octet-stream',
+    buffer: randomBytes(1 << 20),
+  })
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByRole('progressbar')).toBeVisible()
+  expect(await asks(page)).toBe(true)
+  letGo()
+  await expect(page.getByText('Your link is ready')).toBeVisible()
+  const link = await page.locator('.share-link code').first().innerText()
+
+  const visit = await context.newPage()
+  await visit.goto(link)
+  await downloadPart(visit)
+  expect(await asks(visit)).toBe(true)
+  await visit.close()
+  // Nothing under way, nothing to ask.
+  expect(await asks(page)).toBe(false)
+})
+
 async function writeRandomFile(path: string, mib: number) {
   const file = await open(path, 'w')
   for (let i = 0; i < mib; i++) await file.write(randomBytes(1 << 20))

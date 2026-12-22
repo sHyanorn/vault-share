@@ -23,7 +23,7 @@ Method: STRIDE. It is revised with every feature change.
 3. Between the server and storage
 4. Frontend code delivery (the server serves JS to the browser)
 5. Build and CI pipeline (GitHub Actions, npm and Go modules, container base images)
-6. The browser's storage, which keeps the account key sealed between page loads (M7)
+6. The browser's storage, which keeps the account key sealed between page loads (M7) and the token of a download that did not finish (D045)
 
 ## 3. Attackers
 
@@ -78,6 +78,7 @@ Method: STRIDE. It is revised with every feature change.
 | S Spoofing | A forged manifest passes a changed client off as a release | Verification against the release workflow's identity with `gh attestation verify --signer-workflow`; the build runs in a job that cannot sign (D038) | Implemented in the release workflow; first run at the v1.0.0 tag. Anyone who can push a tag can still have the workflow attest a changed client |
 | S Spoofing | A changed image passes as a release image | The release workflow pushes, by digest, the image archives its build job checked against the client manifest, and attests each digest with its own identity; `gh attestation verify oci://` checks them (D042) | Implemented in the release workflow; not yet run at a tag. Anyone who can push a tag can still have the workflow publish and attest a changed image |
 | I Information disclosure | The service worker that writes downloads to disk (D015) sees plaintext and stays in the browser between visits | It is registered for `/dl/` alone, so it controls no page; it receives the sanitized file name and each record as the download takes it, never a key, password or token, and answers each random download id once; the page asks the server for a newer worker at each download that starts while no other runs in the browser; the manifest lists `sw.js` and webcheck compares it (D038) | Done (D015) |
+| I Information disclosure | The next person at a shared computer finishes a download that someone left halfway (D045) | Only the token, the encrypted metadata and the size are stored, and nothing in the browser's storage opens the file: that takes the link, from the browser's history or elsewhere, and the password if there is one. The token goes once the file has arrived and works for 3 hours and 5 minutes at most | Covered by design |
 | E Elevation of privilege | XSS stealing the key from the page | Strict CSP, no inline scripts, React default escaping, no rendering of user HTML | Done (M4: CSP without unsafe-inline or unsafe-eval, D016) |
 
 ## 5. Residual Risks
@@ -95,6 +96,7 @@ Method: STRIDE. It is revised with every feature change.
 - A power loss can roll back the newest download decrement and so grant one extra download (D005)
 - A download that fails or is cancelled in WebKit keeps the plaintext of the records verified before the failure on disk, where the Blob of earlier versions left nothing: WebKit writes a service worker's download straight into its destination, which WebKitGTK names after the file, so it can also replace an earlier file of that name, and deletes nothing when the download fails. The page says that part of the file may remain and asks to delete it; Chromium deletes its partial file, and Firefox still saves a Blob (D015)
 - A download not confirmed, cut off before its end or made by a client that never confirms, leaves the file in storage, and its token able to fetch the ciphertext again, until the token expires: 5 minutes plus the longest transfer, 3 hours. A transfer started just before then runs for up to 3 more hours, so ciphertext can go out for up to 6 hours and 5 minutes after its token was issued (D014)
+- On a shared computer, whoever uses the same browser profile after a recipient who did not finish a download gains two things for up to 3 hours and 5 minutes (D045). With the link, which the browser's history keeps, key included, they can download the file, where a used-up link was dead before; a password still protects it. With the stored token alone they can fetch the ciphertext, which they cannot decrypt, or confirm the download, which ends it. A finished download leaves nothing behind. A private window, or clearing the site's data, removes the token
 - Rate limits and lockouts count one IPv4 address or one IPv6 /64 as one client; an attacker holding many of those is bounded only by the per-file download count and the total disk. Clients behind one address share their limits
 - The server is a single instance; its in-memory limiter state resets on restart
 - The S3 credentials in vaultd's environment can read and delete every object in the bucket, so the bucket must belong to vaultd alone; cleanup also deletes any object named like a file id that has no record
