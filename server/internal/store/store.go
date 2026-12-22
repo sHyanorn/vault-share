@@ -197,18 +197,21 @@ func Charge(sizeBytes int64, metaLen int) int64 {
 	return sizeBytes + int64(metaLen) + RecordOverhead
 }
 
-// CreateFile inserts the record if the quota has room for its charge and
-// reports whether it did. The check and the insert are one statement, which
-// SQLite runs under its write lock, so concurrent creates cannot overshoot.
-func (s *Store) CreateFile(ctx context.Context, f File, quota int64) (bool, error) {
+// CreateFile inserts the record if its charge fits the quota and, together
+// with the charges of the records that wait for their content, the room the
+// storage has left; it reports whether it did. The checks and the insert are
+// one statement, which SQLite runs under its write lock, so concurrent
+// creates cannot overshoot.
+func (s *Store) CreateFile(ctx context.Context, f File, quota, room int64) (bool, error) {
 	charge := Charge(f.SizeBytes, len(f.MetaCiphertext))
 	return s.changed(s.db.ExecContext(ctx, `
 		INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
 			downloads_left, expires_at, created_at, charge)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
-		WHERE (SELECT charged FROM usage WHERE id = 1) + ? <= ?`,
+		WHERE (SELECT charged FROM usage WHERE id = 1) + ? <= ?
+			AND (SELECT COALESCE(SUM(charge), 0) FROM files WHERE uploaded_at IS NULL) + ? <= ?`,
 		f.ID, f.SizeBytes, f.MetaCiphertext, f.AuthKey, f.OwnerTokenHash,
-		f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge, charge, quota))
+		f.DownloadsLeft, f.ExpiresAt.Unix(), f.CreatedAt.Unix(), charge, charge, quota, charge, room))
 }
 
 // Usage is the storage currently charged against the quota.

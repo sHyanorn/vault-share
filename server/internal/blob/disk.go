@@ -8,8 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"iter"
+	"math"
 	"os"
 	"time"
+
+	"github.com/sHyanorn/vault-share/server/internal/diskspace"
 )
 
 const tmpDir = "tmp"
@@ -19,6 +22,7 @@ const tmpDir = "tmp"
 // tmp/ and linked into place only once it is complete, so a reader never
 // sees a partial file and an existing blob is never replaced.
 type Disk struct {
+	dir  string
 	root *os.Root
 }
 
@@ -33,7 +37,7 @@ func NewDisk(dir string) (*Disk, error) {
 	if err := root.Mkdir(tmpDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	return &Disk{root: root}, nil
+	return &Disk{dir: dir, root: root}, nil
 }
 
 func (d *Disk) Put(ctx context.Context, id string, size int64, r io.Reader) error {
@@ -131,6 +135,28 @@ func (d *Disk) Sweep(_ context.Context, before time.Time) error {
 		}
 	}
 	return nil
+}
+
+// Room adds what the uploads in progress have written to the space that is
+// free: their records are counted whole, so the caller would otherwise count
+// those bytes twice.
+func (d *Disk) Room(context.Context) (int64, error) {
+	free, err := diskspace.Free(d.dir)
+	if err != nil {
+		return 0, err
+	}
+	room := int64(min(free, math.MaxInt64/2)) // #nosec G115 -- bounded above
+	entries, err := fs.ReadDir(d.root.FS(), tmpDir)
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
+		// An upload may end meanwhile and take its file with it.
+		if info, err := entry.Info(); err == nil {
+			room += info.Size()
+		}
+	}
+	return room, nil
 }
 
 // Check creates and removes a file where uploads are written. A stat would

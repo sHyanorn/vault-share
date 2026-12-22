@@ -66,6 +66,9 @@ func run() error {
 		storage = append(storage, "bucket", cfg.S3.Bucket, "endpoint", cfg.S3.Endpoint, "region", cfg.S3.Region)
 	}
 	logger.Info("storage", storage...)
+	if err := warnQuotaBeyondDisk(ctx, logger, blobs, st, cfg.MaxTotalBytes); err != nil {
+		return fmt.Errorf("free space: %w", err)
+	}
 	auditor, err := audit.New(cfg.DataDir, st, logger, time.Now)
 	if err != nil {
 		return fmt.Errorf("audit key: %w", err)
@@ -173,6 +176,25 @@ func refuseNewDatabaseOverContent(ctx context.Context, dbPath string, blobs blob
 			"A new database has no record of it, and cleanup would delete it. "+
 			"Restore the database from a backup, or empty the storage (the blobs directory or the bucket) to start over; "+
 			"see docs/OPERATIONS.md", dbPath, id)
+	}
+	return nil
+}
+
+// warnQuotaBeyondDisk logs a warning when the disk fills up before the quota
+// does: uploads then stop at the free space, not at the limit the operator
+// set. S3 does not tell its free space, so there it never warns.
+func warnQuotaBeyondDisk(ctx context.Context, logger *slog.Logger, blobs blob.Store, st *store.Store, quota int64) error {
+	room, err := blobs.Room(ctx)
+	if err != nil {
+		return err
+	}
+	used, err := st.Usage(ctx)
+	if err != nil {
+		return err
+	}
+	if quota-used > room-health.MinFreeBytes {
+		logger.Warn("the quota is larger than the disk can hold; lower VAULT_MAX_TOTAL_BYTES or add space",
+			"quota", quota, "used", used, "free", room, "kept_free", health.MinFreeBytes)
 	}
 	return nil
 }

@@ -20,7 +20,7 @@ func TestKeptFiles(t *testing.T) {
 		case "burned":
 			f.DownloadsLeft = 0
 		}
-		if _, err := s.CreateFile(ctx, f, noQuota); err != nil {
+		if _, err := s.CreateFile(ctx, f, noLimit, noLimit); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,7 +65,7 @@ func TestDeleteUserExpiresItsFiles(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := s.CreateUser(ctx, user("alice"), 10)
 	for _, id := range []string{"hers", "anonymous"} {
-		s.CreateFile(ctx, sample(id), noQuota)
+		s.CreateFile(ctx, sample(id), noLimit, noLimit)
 		s.MarkUploaded(ctx, id, t0)
 	}
 	s.KeepFile(ctx, "hers", alice, []byte("entry"), t0)

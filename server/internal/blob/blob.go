@@ -38,6 +38,9 @@ type Store interface {
 	IDs(ctx context.Context) iter.Seq2[string, error]
 	// Sweep removes partial uploads abandoned before the given time.
 	Sweep(ctx context.Context, before time.Time) error
+	// Room is how many bytes the store can still take, as if the uploads in
+	// progress had not begun, or math.MaxInt64 when it cannot tell.
+	Room(ctx context.Context) (int64, error)
 	// Check reports whether the store is there to take content: the disk store
 	// writes a file, the S3 store asks for the bucket.
 	Check(ctx context.Context) error

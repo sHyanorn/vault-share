@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/sHyanorn/vault-share/server/internal/audit"
+	"github.com/sHyanorn/vault-share/server/internal/blob"
+	"github.com/sHyanorn/vault-share/server/internal/health"
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
@@ -405,7 +407,11 @@ func TestLockoutTableStaysBounded(t *testing.T) {
 
 func TestStorageQuota(t *testing.T) {
 	charge := store.Charge(1000, 64) // e.create uses 64 bytes of metadata
-	e := newEnvWith(t, func(o *Options) { o.MaxTotalBytes = 3 * charge })
+	var logs bytes.Buffer
+	e := newEnvWith(t, func(o *Options) {
+		o.MaxTotalBytes = 3 * charge
+		o.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	})
 	var shares []share
 	for i := 0; i < 3; i++ {
 		shares = append(shares, e.create(1000, 1, 3600))
@@ -414,6 +420,9 @@ func TestStorageQuota(t *testing.T) {
 	status, data := e.request(http.MethodPost, "/api/v1/files", body, nil, nil)
 	if status != http.StatusServiceUnavailable || !strings.Contains(string(data), `"capacity"`) {
 		t.Fatalf("over quota: %d %s", status, data)
+	}
+	if want := fmt.Sprintf(`upload refused: the quota is full","needed":%d,"used":%d,"limit":%d`, charge, 3*charge, 3*charge); !strings.Contains(logs.String(), want) {
+		t.Errorf("log lacks %s: %s", want, logs.String())
 	}
 	// Deleting a file frees its share.
 	if status := e.remove(shares[0].id, shares[0].owner); status != http.StatusNoContent {
@@ -430,6 +439,50 @@ func TestStorageQuota(t *testing.T) {
 	if used, _ := e.store.Usage(context.Background()); used != 0 {
 		t.Errorf("usage %d after every record was purged", used)
 	}
+}
+
+// roomBlobs reports a disk with the given room.
+type roomBlobs struct {
+	blob.Store
+	room int64
+}
+
+func (r *roomBlobs) Room(context.Context) (int64, error) { return r.room, nil }
+
+// A create the disk cannot hold is refused at once instead of at the end of
+// its upload, and the health check's floor stays free (D046).
+func TestCreateIsRefusedWhenTheDiskIsFull(t *testing.T) {
+	const size = maxTestFileBytes
+	charge := store.Charge(size, 64)
+	disk := &roomBlobs{room: 2*charge + health.MinFreeBytes}
+	var logs bytes.Buffer
+	e := newEnvWith(t, func(o *Options) {
+		disk.Store = o.Blobs
+		o.Blobs = disk
+		o.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		// The refusal must give the budget back: it holds three files.
+		limits := *o.Limits
+		limits.Storage = Budget{PerMinute: 0.001, Burst: int(3 * charge)}
+		o.Limits = &limits
+	})
+	first, second := e.create(size, 1, 3600), e.create(size, 1, 3600)
+	for range 2 {
+		status, body := e.request(http.MethodPost, "/api/v1/files", validCreate(size), nil, nil)
+		if status != http.StatusServiceUnavailable || !strings.Contains(string(body), `"capacity"`) {
+			t.Fatalf("a third file on a disk for two: %d %s", status, body)
+		}
+	}
+	if !strings.Contains(logs.String(), "the disk is full") {
+		t.Errorf("not logged: %s", logs.String())
+	}
+	// Both arrive and take their place on the disk.
+	for _, sh := range []share{first, second} {
+		if status := e.upload(sh, sh.owner, sh.content); status != http.StatusNoContent {
+			t.Fatalf("upload: %d", status)
+		}
+	}
+	disk.room = charge + health.MinFreeBytes
+	e.create(size, 1, 3600)
 }
 
 func TestStorageBudgetPerClient(t *testing.T) {

@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/sHyanorn/vault-share/server/internal/blob"
+	"github.com/sHyanorn/vault-share/server/internal/diskspace"
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
 // MinFreeBytes is the free space below which the data directory's
 // filesystem counts as full: the database and, on disk, uploads write there.
+// A create leaves as much free, so uploads alone never fill it (D046).
 const MinFreeBytes = 128 << 20
 
 const (
@@ -72,7 +74,7 @@ func (c *Checker) check(ctx context.Context) error {
 	if err := c.blobs.Check(ctx); err != nil {
 		return fmt.Errorf("blob store: %w", err)
 	}
-	free, err := freeBytes(c.dir)
+	free, err := diskspace.Free(c.dir)
 	if err != nil {
 		return fmt.Errorf("data directory: %w", err)
 	}
