@@ -282,7 +282,7 @@ type File struct {
 	Uploaded       bool
 	// Received is how much content the last upload brought when it broke off.
 	Received int64
-	// UserID is the account that creates the file, or 0. GetFile leaves it out.
+	// UserID is the account that made or keeps the file, or 0.
 	UserID int64
 }
 
@@ -364,10 +364,10 @@ func (s *Store) GetFile(ctx context.Context, id string) (File, error) {
 	var uploaded sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, size_bytes, meta_ciphertext, auth_key, owner_token_hash,
-			downloads_left, expires_at, created_at, uploaded_at, received
+			downloads_left, expires_at, created_at, uploaded_at, received, COALESCE(user_id, 0)
 		FROM files WHERE id = ?`, id).Scan(
 		&f.ID, &f.SizeBytes, &f.MetaCiphertext, &f.AuthKey, &f.OwnerTokenHash,
-		&f.DownloadsLeft, &expires, &created, &uploaded, &f.Received)
+		&f.DownloadsLeft, &expires, &created, &uploaded, &f.Received, &f.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, ErrNotFound
 	}
@@ -450,12 +450,25 @@ func (s *Store) GrantDownload(ctx context.Context, fileID string, tokenHash []by
 	return left, true, nil
 }
 
-// DownloadTokenValid reports whether the token is valid for the file at now,
-// without using it up.
-func (s *Store) DownloadTokenValid(ctx context.Context, fileID string, tokenHash []byte, now time.Time) (bool, error) {
-	return s.exists(ctx,
-		`SELECT 1 FROM download_tokens WHERE token_hash = ? AND file_id = ? AND expires_at > ?`,
-		tokenHash, fileID, now.Unix())
+// DownloadTokenExpiry returns when the file's token expires, without using it
+// up, or ErrNotFound.
+func (s *Store) DownloadTokenExpiry(ctx context.Context, fileID string, tokenHash []byte) (time.Time, error) {
+	var expires int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT expires_at FROM download_tokens WHERE token_hash = ? AND file_id = ?`, tokenHash, fileID).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrNotFound
+	}
+	return time.Unix(expires, 0), err
+}
+
+// PendingDownloads counts the file's downloads that are granted, not
+// confirmed and not expired at now.
+func (s *Store) PendingDownloads(ctx context.Context, fileID string, now time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM download_tokens WHERE file_id = ? AND expires_at > ?`, fileID, now.Unix()).Scan(&n)
+	return n, err
 }
 
 // ConsumeDownloadToken deletes the token and reports whether it was valid for the file at now.
@@ -470,13 +483,15 @@ func (s *Store) ConsumeDownloadToken(ctx context.Context, fileID string, tokenHa
 type Purge struct {
 	ID      string
 	Pending bool
+	// UsedUp means no download is left, whether or not the file expired too.
+	UsedUp bool
 }
 
 // Purgeable lists expired and used-up files that have no download token still
 // pending, and files whose content never arrived within the upload grace period.
 func (s *Store) Purgeable(ctx context.Context, now time.Time) ([]Purge, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, uploaded_at IS NULL FROM files f
+		SELECT id, uploaded_at IS NULL, downloads_left = 0 FROM files f
 		WHERE (uploaded_at IS NOT NULL
 		       AND (expires_at <= ?1 OR downloads_left = 0)
 		       AND NOT EXISTS (SELECT 1 FROM download_tokens t WHERE t.file_id = f.id AND t.expires_at > ?1))
@@ -489,7 +504,7 @@ func (s *Store) Purgeable(ctx context.Context, now time.Time) ([]Purge, error) {
 	var purges []Purge
 	for rows.Next() {
 		var p Purge
-		if err := rows.Scan(&p.ID, &p.Pending); err != nil {
+		if err := rows.Scan(&p.ID, &p.Pending, &p.UsedUp); err != nil {
 			return nil, err
 		}
 		purges = append(purges, p)
@@ -520,6 +535,30 @@ func (s *Store) ExpireFiles(ctx context.Context) (int64, error) {
 		return err
 	})
 	return n, err
+}
+
+// EndFile expires the file at now and deletes its download tokens, so that
+// nothing of it can be fetched any more and cleanup removes it. It reports
+// how many granted downloads that ended, or ErrNotFound.
+func (s *Store) EndFile(ctx context.Context, id string, now time.Time) (int64, error) {
+	var ended int64
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		found, err := s.changed(tx.ExecContext(ctx,
+			`UPDATE files SET expires_at = MIN(expires_at, ?) WHERE id = ?`, now.Unix(), id))
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNotFound
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM download_tokens WHERE file_id = ?`, id)
+		if err != nil {
+			return err
+		}
+		ended, err = res.RowsAffected()
+		return err
+	})
+	return ended, err
 }
 
 func (s *Store) changed(res sql.Result, err error) (bool, error) {
@@ -562,9 +601,19 @@ func (s *Store) RecordAudit(ctx context.Context, e AuditEntry) error {
 
 // RecentAudit returns the newest entries, newest first.
 func (s *Store) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
+	return s.audit(ctx, `ORDER BY id DESC LIMIT ?`, limit)
+}
+
+// FileAudit returns the entries that name the file, oldest first. It reads the
+// whole log, which has no index for this: only the operator asks.
+func (s *Store) FileAudit(ctx context.Context, fileID string) ([]AuditEntry, error) {
+	return s.audit(ctx, `WHERE file_id = ? ORDER BY id`, fileID)
+}
+
+func (s *Store) audit(ctx context.Context, which string, arg any) ([]AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT event, COALESCE(file_id, ''), COALESCE(user_id, 0), ip_hash, ua_hash, created_at
-		FROM audit_log ORDER BY id DESC LIMIT ?`, limit)
+		FROM audit_log `+which, arg) // #nosec G202 -- which is one of the two constants above
 	if err != nil {
 		return nil, err
 	}

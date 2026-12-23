@@ -1,6 +1,6 @@
 // Command vaultd serves the vault-share API and, optionally, the built web
-// client. With a command it lets the operator decide who has an account, or
-// ends the links of a restored database.
+// client. With a command it lets the operator decide who has an account, look
+// up or end one link, or end the links of a restored database.
 package main
 
 import (
@@ -36,7 +36,7 @@ const (
 func main() {
 	var err error
 	if len(os.Args) > 1 {
-		err = command(context.Background(), os.Args[1:], os.Stdout, os.Stderr)
+		err = command(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	} else {
 		err = serve()
 	}

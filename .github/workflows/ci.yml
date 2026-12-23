@@ -340,9 +340,10 @@ jobs:
             answer=$(curl --silent --insecure --write-out '%{http_code}' ${host:+--header "Host: $host"} "$url/healthz")
             test "$answer" = "$want" || { echo "$url $host: answered $answer, want $want and no content"; exit 1; }
           done
-      # The manual's backup and restore for Compose, read from
-      # docs/OPERATIONS.md and run as pasted in the stack's own directory (F76).
-      - name: Restore a backup with the manual's commands
+      # The manual's backup and restore for Compose and its commands for one
+      # link, read from docs/OPERATIONS.md and run as pasted in the stack's own
+      # directory (F76, D052).
+      - name: Back up, restore and end a link with the manual's commands
         working-directory: ${{ runner.temp }}/readme/vault-share
         run: |
           docker compose start vaultd

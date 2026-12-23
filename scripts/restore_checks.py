@@ -11,8 +11,9 @@ must leave vaultd down (F76), and one whose archive is missing or cut, whose
 image has no expire-links or whose connection drops while the archive is read
 must leave the data alone. The backup holds hundreds of shares, so that SQLite
 would want a temporary file, which the image has no place for (F77); two
-accounts own them, and both ways to end an account must work too. Exits 1 when
-a check fails.
+accounts own them, and both ways to end an account must work too. The operator's
+two commands for one link run here too, in the image as the manual has them
+(D052). Exits 1 when a check fails.
 """
 
 import argparse
@@ -38,10 +39,11 @@ BUSYBOX = "busybox:1.36"
 MANUAL = pathlib.Path(__file__).parent.parent / "docs" / "OPERATIONS.md"
 
 
-def block(heading):
-    """The section's commands for Compose, as the manual has them."""
+def block(heading, before="Under Compose"):
+    """The section's commands behind the paragraph that starts with before, by
+    default those for Compose, as the manual has them."""
     section = re.search(rf"^## {heading}\n(.*?)^## ", MANUAL.read_text(), re.M | re.S)
-    return re.search(r"^Under Compose.*?^```bash\n(.*?)^```", section[1], re.M | re.S)[1]
+    return re.search(rf"^{before}.*?^```bash\n(.*?)^```", section[1], re.M | re.S)[1]
 
 
 def paste(commands, path=None):
@@ -189,6 +191,17 @@ def main():
     t.ok(t.grant(burned).status == 404, "the burned link stays burned")
     t.ok(t.grant(live).status == 404, "a link that was live has ended")
     t.ok(t.content(live.id, begun).status == 404, "a download granted before has ended")
+
+    # A link somebody reports: the key goes in by standard input and comes out nowhere.
+    reported, kept = t.ready(), t.ready()
+    begun = t.grant(reported).json()["token"]
+    for command, said in zip(block("A report about a link", "Somebody reports").splitlines(), ("OPENS      yes", "is deleted")):
+        done = subprocess.run(["bash", "-c", command.replace("exec", "exec -T", 1)], input=f"{args.base_url}/f/{reported.id}#thekey\n",
+                              capture_output=True, text=True)
+        output = done.stdout + done.stderr
+        t.ok(done.returncode == 0 and said in output and "thekey" not in output, command.partition("#")[0].strip(), output)
+    t.ok(t.grant(reported).status == 404 and t.content(reported.id, begun).status == 404, "the reported link and its download have ended")
+    t.ok(t.grant(kept).status == 200, "another link goes on")
     subprocess.run(["docker", "rm", "restore-checks-left"], check=True)
     sys.exit(1 if t.counts["FAIL"] else 0)
 

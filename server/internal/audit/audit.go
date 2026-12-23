@@ -20,13 +20,18 @@ import (
 
 // Event names.
 const (
-	FileCreated     = "file.created"
-	FileUploaded    = "file.uploaded"
-	DownloadGranted = "download.granted"
-	DownloadDenied  = "download.denied"
-	FileDeleted     = "file.deleted"
-	FilePurged      = "file.purged"
-	ClientLocked    = "client.locked"
+	FileCreated       = "file.created"
+	FileUploaded      = "file.uploaded"
+	DownloadGranted   = "download.granted"
+	DownloadConfirmed = "download.confirmed"
+	DownloadDenied    = "download.denied"
+	// The three ends of a file: deleted by its sender or, without a client,
+	// by the operator; its downloads used up; expired. The last two are
+	// recorded once the ciphertext goes.
+	FileDeleted  = "file.deleted"
+	FileUsedUp   = "file.used_up"
+	FilePurged   = "file.purged"
+	ClientLocked = "client.locked"
 
 	AccountCreated  = "account.created"
 	AccountDeleted  = "account.deleted"
@@ -99,6 +104,12 @@ func New(dir string, st *store.Store, log *slog.Logger, now func() time.Time) (*
 // request: the audit trail must not become a way to break the service.
 func (r *Recorder) Record(ctx context.Context, event, fileID string, client Client) {
 	r.record(ctx, store.AuditEntry{Event: event, FileID: fileID}, client)
+}
+
+// RecordCreated stores that the file was created by an account; userID 0 names
+// none.
+func (r *Recorder) RecordCreated(ctx context.Context, fileID string, userID int64, client Client) {
+	r.record(ctx, store.AuditEntry{Event: FileCreated, FileID: fileID, UserID: userID}, client)
 }
 
 // RecordAccount stores an event of an account; userID 0 names none, as for
