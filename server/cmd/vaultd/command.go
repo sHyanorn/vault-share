@@ -228,7 +228,8 @@ func expireLinks(ctx context.Context, dir string, out, notes io.Writer) error {
 
 // linkCommand runs show or delete. An argument stays in the shell's history
 // and shows in the list of processes, and a link holds its key, so without
-// one the command asks. No message repeats what it was given.
+// one the command asks. No error repeats anything it was given: 22 characters
+// alone may be the key.
 func linkCommand(ctx context.Context, name string, args []string, in io.Reader, out, notes io.Writer) error {
 	if len(args) > 1 {
 		return fmt.Errorf("%s: %d arguments, want none or one\n%s", name, len(args), usage)
@@ -244,12 +245,13 @@ func linkCommand(ctx context.Context, name string, args []string, in io.Reader, 
 		_, err := fmt.Fprintln(out, usage)
 		return err
 	}
-	id, key := fileID(link)
+	// Some mail programs send the # of a link on as %23 (F65).
+	if len(args) == 1 && (strings.Contains(link, "#") || strings.Contains(link, "%23")) {
+		fmt.Fprintf(notes, "The shell's history now holds the key of this link. Next time run %s alone and paste the link when it asks.\n", name)
+	}
+	id := fileID(link)
 	if id == "" {
 		return fmt.Errorf("%s: that is no share link. One has /f/ and 22 characters, which also do alone", name)
-	}
-	if key && len(args) == 1 {
-		fmt.Fprintf(notes, "The shell's history now holds the key of this link. Next time run %s alone and paste the link when it asks.\n", name)
 	}
 	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
@@ -266,17 +268,15 @@ func linkCommand(ctx context.Context, name string, args []string, in io.Reader, 
 	return showLink(ctx, st, id, out)
 }
 
-// Some mail programs send the # of a link on as %23 (F65).
-var linkPattern = regexp.MustCompile(`^(?:.*/f/)?([A-Za-z0-9_-]{22})(?:((?:#|%23).+)|[^A-Za-z0-9_-].*)?$`)
+var linkPattern = regexp.MustCompile(`^(?:.*/f/)?([A-Za-z0-9_-]{22})(?:[^A-Za-z0-9_-].*)?$`)
 
-// fileID returns the id in a share link, or alone, and whether a key follows
-// it. The id is "" when there is none.
-func fileID(link string) (id string, key bool) {
+// fileID returns the id in a share link, or alone, or "" when there is none.
+func fileID(link string) string {
 	m := linkPattern.FindStringSubmatch(strings.TrimSpace(link))
 	if m == nil {
-		return "", false
+		return ""
 	}
-	return m[1], m[2] != ""
+	return m[1]
 }
 
 // linkEvents are the entries of the audit log that show prints. Refused
@@ -305,7 +305,7 @@ func showLink(ctx context.Context, st *store.Store, id string, out io.Writer) er
 		return err
 	}
 	if !here && len(entries) == 0 {
-		return unknownLink(id)
+		return fmt.Errorf("nothing is known of this link: this server never made it, or it ended more than %.0f days ago", audit.Retention.Hours()/24)
 	}
 
 	// How the link ended, if the log says so. A record outlives the
@@ -379,10 +379,6 @@ func showLink(ctx context.Context, st *store.Store, id string, out io.Writer) er
 	return w.Flush()
 }
 
-func unknownLink(id string) error {
-	return fmt.Errorf("nothing is known of /f/%s: this server never made it, or it ended more than %.0f days ago", id, audit.Retention.Hours()/24)
-}
-
 // deleteLink ends the file as expiry does, and the downloads granted with it.
 // The ciphertext is left to the server's cleanup, which alone knows of an
 // upload in progress and tries again while the storage does not answer.
@@ -394,14 +390,14 @@ func deleteLink(ctx context.Context, st *store.Store, id string, out io.Writer) 
 		ended, err = st.EndFile(ctx, id, now)
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("/f/%s has ended already, or was never made here; show tells which", id)
+		return errors.New("this link has ended already, or was never made here; show tells which")
 	}
 	if err != nil {
 		return err
 	}
 	// No client: that tells the operator's deletion from the sender's.
 	if err := st.RecordAudit(ctx, store.AuditEntry{Event: audit.FileDeleted, FileID: id, At: now}); err != nil {
-		return fmt.Errorf("/f/%s is deleted, but not recorded in the audit log: %w", id, err)
+		return fmt.Errorf("the link is deleted, but not recorded in the audit log: %w", err)
 	}
 	content := "The server deletes the encrypted file within a minute, or within a minute of its next start."
 	if !f.Uploaded {

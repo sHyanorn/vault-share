@@ -394,6 +394,7 @@
 - The ciphertext is left to the cleanup of the server: only the server knows of an upload in progress, and it tries again while the storage does not answer
 - A share that is gone: `show` tells from the audit log how it ended and when, for the 30 days the log keeps an entry (D018). The log had no entry for a confirmed download, none for a share that its last download used up, and `file.purged` for both an expired and a used-up one. It now has `download.confirmed` and `file.used_up`. With one download, the default, a link is gone as soon as the reporter has the file, so where uploads need an account the entry of the create names it. That keeps the tie between account and file for 30 days beyond the file, which the threat model lists; where anybody may upload it is not kept
 - Trade-off: `show` reads the whole audit log, which has no index by file; at its 1,000,000 entries that takes 0.2 seconds. Entries from before this version lack the account and the confirmations, and a link that was used up without a confirmation reads as expired there
+- Errors repeat nothing of what they were given, since 22 characters pasted alone may be the key. The note about the history comes for every argument with `#` or `%23` anywhere in it
 
 ## D053 An upload budget for each account
 - Date: 2026-12-23

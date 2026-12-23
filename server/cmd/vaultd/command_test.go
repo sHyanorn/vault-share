@@ -458,17 +458,40 @@ const testID, testKey = "-AAAAAAAAAAAAAAAAAAAAA", "KKKKKKKKKKKKKKKKKKKKKK"
 
 func TestFileIDInWhatAnOperatorPastes(t *testing.T) {
 	const link = "https://share.example/f/" + testID
-	for text, wantKey := range map[string]bool{
-		testID: false, "/f/" + testID: false, link: false, link + "/": false, link + "#": false, " " + link + ".\r\n": false,
-		link + "#" + testKey: true, link + "%23" + testKey: true, "> <" + link + "#" + testKey + ">,": true, testID + "#" + testKey: true,
-	} {
-		if id, key := fileID(text); id != testID || key != wantKey {
-			t.Errorf("%q: %q, key %v", text, id, key)
+	for _, text := range []string{testID, "/f/" + testID, link, link + "/", link + "#", " " + link + ".\r\n", link + "#" + testKey,
+		link + "%23" + testKey, "> <" + link + "#" + testKey + ">,", testID + "#" + testKey, testID + "?x=1#" + testKey} {
+		if id := fileID(text); id != testID {
+			t.Errorf("%q: %q", text, id)
 		}
 	}
 	for _, text := range []string{"", "https://share.example/", link + "A#" + testKey, "https://share.example/d/" + testID + "#x", testID[1:], "#" + testKey} {
-		if id, _ := fileID(text); id != "" {
+		if id := fileID(text); id != "" {
 			t.Errorf("%q: %q, want none", text, id)
+		}
+	}
+}
+
+// An error repeats nothing it was given, which may be the key alone, and an
+// argument with a key in it gets the note about the history (D052).
+func TestErrorsRepeatNoLink(t *testing.T) {
+	dir := t.TempDir()
+	startVaultd(t, dir)
+	for text, hasKey := range map[string]bool{
+		testKey: false, testID: false, "https://share.example/f/" + testID + "#" + testKey: true, "https://share.example/f/" + testID + "%23" + testKey: true,
+		testID + "?x=1#" + testKey: true, "https://share.example/#" + testKey: true, "https://share.example/" + testKey: false,
+	} {
+		for _, name := range []string{"show", "delete"} {
+			_, asked, askedErr := operateWith(t, dir, text+"\n", name)
+			out, notes, err := operate(t, dir, name, text)
+			if askedErr == nil || err == nil || out != "" {
+				t.Errorf("%s of %q: %v and %v, printed %q; want errors", name, text, askedErr, err, out)
+			}
+			if said := asked + notes; strings.Contains(said, testKey) || strings.Contains(said, testID) {
+				t.Errorf("%s of %q repeats it: %q", name, text, said)
+			}
+			if strings.Contains(notes, "history now holds the key") != hasKey || strings.Contains(asked, "history") {
+				t.Errorf("%s of %q: %q as an argument and %q when asked, want the note about the history: %v", name, text, notes, asked, hasKey)
+			}
 		}
 	}
 }
@@ -584,13 +607,4 @@ func TestShowAndDeleteALink(t *testing.T) {
 	}
 	shows("a link of a removed account", used, "OPENS  no, its downloads are used up", "ACCOUNT  removed since", "",
 		"TIME  made", "TIME  uploaded", "TIME  download granted", "TIME  download confirmed", "TIME  encrypted file deleted")
-
-	for _, name := range []string{"show", "delete"} {
-		if out, notes, err := operate(t, dir, name, testID); err == nil || out != "" || !strings.Contains(notes, "/f/"+testID) {
-			t.Errorf("%s of a link nobody made: %v, printed %q and %q", name, err, out, notes)
-		}
-		if _, notes, err := operate(t, dir, name, "https://share.example/#"+testKey); err == nil || strings.Contains(notes, testKey) || !strings.Contains(notes, "no share link") {
-			t.Errorf("%s of no link: %v %q", name, err, notes)
-		}
-	}
 }
