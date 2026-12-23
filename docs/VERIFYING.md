@@ -42,6 +42,8 @@ From `server/`:
 go run ./cmd/webcheck verify -manifest ../client-manifest.json https://vault.example
 ```
 
+Where Caddy signs its own certificate, as for `localhost`, copy its root with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt` and add `-cafile` with that file's path before the address.
+
 `webcheck` fetches each file of the manifest but `index.html`, which it checks at `/` and at a share link's path instead, without following redirects, and compares the bytes and the Content-Security-Policy of every response. It prints one line per check and exits 1 when anything differs.
 
 One of those files, `sw.js`, is the service worker that writes downloads to disk outside Firefox (D015). Unlike the other files, the browser keeps it between visits, but it handles only requests under `/dl/`, where no page is served, and the download page asks the server for a newer one at each download that starts while no other download runs in the same browser.

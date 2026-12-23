@@ -385,23 +385,30 @@ jobs:
         run: docker compose down --volumes
   # The commands of "Put it on a server", read from README.md, run with a
   # domain that Caddy signs with its own CA, on the ports of compose.ci.yaml.
-  # Their git clone takes this checkout.
+  # Their curl takes this checkout's compose.image.yaml, with the images built
+  # from it.
   deploy:
     runs-on: ubuntu-latest
     env:
-      COMPOSE_FILE: compose.yaml:compose.ci.yaml
       COMPOSE_PROJECT_NAME: vault-share
       SITE: https://share.internal:8443
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Put it on a server with the README's commands
         run: |
-          git config --global url."$PWD".insteadOf https://github.com/sHyanorn/vault-share
+          docker build --quiet --tag vault-share/vaultd:ci .
+          docker build --quiet --tag vault-share/caddy:ci --file Dockerfile.caddy .
+          sed -e 's|${VAULTD_IMAGE}|vault-share/vaultd:ci|' -e 's|${CADDY_IMAGE}|vault-share/caddy:ci|' \
+            compose.image.yaml > "$RUNNER_TEMP/compose.image.yaml"
           echo '127.0.0.1 share.internal' | sudo tee -a /etc/hosts
           awk '/^## / { s = /^## Put it on a server$/ } s && /^```/ { if (b) exit; b = 1; next } b' README.md \
-            | sed 's/share\.example\.com/share.internal/' > "$RUNNER_TEMP/deploy.sh"
+            | sed -e 's/share\.example\.com/share.internal/' \
+              -e "s|https://github.com/sHyanorn/vault-share/releases/latest/download/|file://$RUNNER_TEMP/|" > "$RUNNER_TEMP/deploy.sh"
           cat "$RUNNER_TEMP/deploy.sh"
           grep -q '^VAULT_DOMAIN=share.internal$' "$RUNNER_TEMP/deploy.sh"
+          grep -qF "file://$RUNNER_TEMP/compose.image.yaml" "$RUNNER_TEMP/deploy.sh"
+          export COMPOSE_FILE="compose.yaml:$PWD/compose.ci.yaml"
+          echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/server"
           (cd "$RUNNER_TEMP/server" && bash -e "$RUNNER_TEMP/deploy.sh") | tee deploy.log
           link=$(grep -x 'https://share.internal/invite#[A-Za-z0-9_-]\{22\}' deploy.log)
