@@ -318,6 +318,6 @@ v1.2.1, v1.2.0, v1.1.0, v1.0.1 and v1.0.0 start on the database of this version.
 
 ## Releases
 
-Run by hand on GitHub's Actions page on main, the release workflow makes the tag of CHANGELOG.md's newest section and starts itself on the tag. That run pushes the images and leaves a draft release, with that section and the images' digests as its notes, which you publish by hand; a tag pushed from a clone does the same (D043). If the run on the tag fails, re-run its failed jobs: they keep the images it built, where a new run builds others, which stop at the images already on GHCR. If it pushed no image, a new run started by hand on the tag also works. Run by hand on a branch other than main, the workflow builds and checks the same and publishes nothing.
+Run by hand on GitHub's Actions page on main, the release workflow makes the tag of CHANGELOG.md's newest section and starts itself on the tag. That run pushes the images and publishes the release, with that section and the images' digests as its notes; a tag pushed from a clone does the same (D043). If the run on the tag fails, re-run its failed jobs: they keep the images it built, where a new run builds others, which stop at the images already on GHCR. If it pushed no image, a new run started by hand on the tag also works. Run by hand on a branch other than main, the workflow builds and checks the same and publishes nothing.
 
-The first tag that publishes images creates the GHCR packages `vault-share` and `vault-share-caddy` as private; make both public in their package settings before publishing its draft release.
+The first tag that publishes images creates the GHCR packages `vault-share` and `vault-share-caddy` as private; make both public in their package settings.

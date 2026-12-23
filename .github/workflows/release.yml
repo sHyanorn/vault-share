@@ -4,7 +4,7 @@ name: release
 # through Sigstore with this workflow's identity, push both images to GHCR
 # and attest them the same way, and attach the manifest, its attestation, a
 # compose.image.yaml that names the images by digest and compose.s3.yaml, which
-# goes on top of it, to a draft release.
+# goes on top of it, to the release.
 # Run by hand on main, it builds and checks the same, pushes only to a registry
 # on the runner, makes the tag of CHANGELOG.md's newest section on the commit it
 # started from and starts itself on that tag, so that every attestation names
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# A second tap waits for the first run and then finds its tag or its draft.
+# A second tap waits for the first run and then finds its tag or its release.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -219,7 +219,7 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           {
-            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and drafts the release with the manifest, its attestation, compose.image.yaml, compose.s3.yaml and the notes below. The digests are this run's; the run on the tag builds its own."
+            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and publishes the release with the manifest, its attestation, compose.image.yaml, compose.s3.yaml and the notes below. The digests are this run's; the run on the tag builds its own."
             echo
             cat notes.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -244,7 +244,7 @@ jobs:
           at=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           [ "$at" = "$GITHUB_SHA" ] || gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"
           gh workflow run release.yml --ref "$TAG"
-          echo "The tag $TAG is made. The run named $TAG in [the list of runs]($GITHUB_SERVER_URL/$GH_REPO/actions/workflows/release.yml) drafts its release." >> "$GITHUB_STEP_SUMMARY"
+          echo "The tag $TAG is made. The run named $TAG in [the list of runs]($GITHUB_SERVER_URL/$GH_REPO/actions/workflows/release.yml) publishes its release." >> "$GITHUB_STEP_SUMMARY"
   # Signs the manifest and runs nothing from the repository.
   attest:
     needs: build
@@ -334,25 +334,25 @@ jobs:
           done
   # Only this job and the job tag can write the repository's contents, and
   # neither runs a build.
-  draft:
+  release:
     needs: [build, attest, images]
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
-      - name: Attach the manifest, its attestation and the Compose files to a draft release
+      - name: Attach the manifest, its attestation and the Compose files to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A second start on the tag must not add a second draft, which only this job's token can see.
+          # A second start on the tag must not add a second release, nor pass over a draft, which only this job's token can see.
           made=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .html_url")
           [ -z "$made" ] || { echo "::error::$GITHUB_REF_NAME has a release or a draft already: $made"; exit 1; }
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name client-manifest-attestation
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name compose-image
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name notes
-          url=$(gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          url=$(gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file notes.md \
             client-manifest.json client-manifest.sigstore.json compose.image.yaml compose.s3.yaml)
-          echo "Draft to publish: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Released: $url" >> "$GITHUB_STEP_SUMMARY"
