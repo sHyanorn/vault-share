@@ -2,7 +2,7 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
-## [1.3.0] - DATE
+## [1.3.0] - 2026-12-23
 
 An operator can look up and end one link that somebody reports, and on a server where only the operator lets accounts in, each account has an upload budget of its own, so an office no longer shares one. While S3 is out of reach no download is lost, and a link that a mail program ended with a full stop or a bracket opens. The share format and the stored schema are unchanged, and links shared with earlier versions keep working. The two new commands and two new error codes of the API make this a minor version.
 
@@ -30,18 +30,18 @@ What behaves differently:
 
 ### Senders and recipients
 
-- Where only accounts upload and sign-ups are closed, each account has its own daily upload budget, from whatever address, and the page says "Your account has used up its uploads for now" when that is spent. Before, one colleague's video stopped the whole office until the next day (11f501f, 21f3778; D053).
-- While the server cannot reach its S3 storage, uploads and downloads are refused within 10 seconds and the page says so. A download is no longer counted for it: a one-download link used to be gone although nobody had got the file (c916e7e; D054).
-- A link opens when punctuation, a closing bracket or a quotation mark stuck to its end, and so do delete and invitation links. Such a link was called incomplete (9da5224; D055).
-- Deleting a file, or the account that keeps it, ends downloads of it that are running, within a minute (93eaf1f, 5892bdc; D052).
+- Where only accounts upload and sign-ups are closed, each account has its own daily upload budget, from whatever address, and the page says "Your account has used up its uploads for now" when that is spent. Before, one colleague's video stopped the whole office until the next day (43cf44f, 4687f89; D053).
+- While the server cannot reach its S3 storage, uploads and downloads are refused within 10 seconds and the page says so. A download is no longer counted for it: a one-download link used to be gone although nobody had got the file (d2448f1; D054).
+- A link opens when punctuation, a closing bracket or a quotation mark stuck to its end, and so do delete and invitation links. Such a link was called incomplete (5a06470; D055).
+- Deleting a file, or the account that keeps it, ends downloads of it that are running, within a minute (fdcf434, 5570f2a; D052).
 
 ### Operators
 
-- `vaultd show` tells of one link whether it still opens and if not why, when it was made and ends, its size, its downloads and its account. `vaultd delete` ends one link and every download already granted. Both ask for the link, so that its key stays out of the shell's history, and print it without the key. docs/OPERATIONS.md, "A report about a link", says what you can and cannot see and what to answer (93eaf1f; D052).
-- The audit log records when a download was confirmed and when a link was used up, and, where uploads need an account, which account made a file. It keeps that for 30 days, also when the file is gone. Of links from before the upgrade `show` knows less (93eaf1f; D052).
-- docs/OPERATIONS.md has a backup for Compose while vaultd runs, which writes the archive that the restore takes (e4ea9bf).
-- Each release carries compose.s3.yaml, which puts the published images on a throwaway S3 gateway to try (86d543d).
-- docs/SPEC.md names the requests, JSON fields and errors that a client needs, and CI runs a client written from it (531b47e).
+- `vaultd show` tells of one link whether it still opens and if not why, when it was made and ends, its size, its downloads and its account. `vaultd delete` ends one link and every download already granted. Both ask for the link, so that its key stays out of the shell's history, and print it without the key. docs/OPERATIONS.md, "A report about a link", says what you can and cannot see and what to answer (fdcf434; D052).
+- The audit log records when a download was confirmed and when a link was used up, and, where uploads need an account, which account made a file. It keeps that for 30 days, also when the file is gone. Of links from before the upgrade `show` knows less (fdcf434; D052).
+- docs/OPERATIONS.md has a backup for Compose while vaultd runs, which writes the archive that the restore takes (9db6be0).
+- Each release carries compose.s3.yaml, which puts the published images on a throwaway S3 gateway to try (ba58556).
+- docs/SPEC.md names the requests, JSON fields and errors that a client needs, and CI runs a client written from it (2b426d0).
 
 ### Client manifest
 
