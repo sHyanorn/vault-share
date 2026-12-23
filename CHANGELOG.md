@@ -4,7 +4,7 @@ Changes a user or an operator of vault-share sees, by release. Each line names i
 
 ## [1.3.0] - DATE
 
-An operator can look up and end one link that somebody reports, and each account that was invited has an upload budget of its own, so an office no longer shares one. While S3 is out of reach no download is lost, and a link that a mail program ended with a full stop or a bracket opens. The share format and the stored schema are unchanged, and links shared with earlier versions keep working. The two new commands and two new error codes of the API make this a minor version.
+An operator can look up and end one link that somebody reports, and on a server where only the operator lets accounts in, each account has an upload budget of its own, so an office no longer shares one. While S3 is out of reach no download is lost, and a link that a mail program ended with a full stop or a bracket opens. The share format and the stored schema are unchanged, and links shared with earlier versions keep working. The two new commands and two new error codes of the API make this a minor version.
 
 ### Upgrading from v1.2.1
 
@@ -17,17 +17,20 @@ docker compose up -d
 
 With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay, and no setting changes. From v1.2.0 the steps are the same; read the section 1.2.1 too, which names accounts to remove again.
 
-- With `VAULT_UPLOADS=accounts`, each account made with an invitation may now upload 4 GiB a day, or one file of the largest size, where all behind one address shared that much. `VAULT_MAX_TOTAL_BYTES` is then what bounds an office, so check that it suits the disk.
+What behaves differently:
+
+- With `VAULT_UPLOADS=accounts` and `VAULT_SIGNUP=closed`, each account may now upload 4 GiB a day, or one file of the largest size, where all behind one address shared that much. `VAULT_MAX_TOTAL_BYTES` is then what bounds an office, so check that it suits the disk. If sign-ups were open before, look at `vaultd accounts` and remove whom you do not know.
+- Every way to delete ends the downloads already granted, a running one within a minute: a sender's delete, "Delete account", `vaultd remove` and `vaultd delete`. A running download used to go on to its end, and one granted before an account was removed for up to 3 hours and 5 minutes.
 - A script that reads the API's error codes meets `account_budget` (429) and `storage_unavailable` (503, where a storage that failed gave a 500 `internal`).
 
 **Going back.** v1.2.1 and v1.2.0 run on the same database, and docs/OPERATIONS.md, "Going back to an older version", has the commands. All accounts behind one address then share one budget again.
 
 ### Senders and recipients
 
-- An account that was invited has its own daily upload budget, from whatever address, and the page says "Your account has used up its uploads for now" when that is spent. Before, one colleague's video stopped the whole office until the next day (11f501f; D053).
+- Where only accounts upload and sign-ups are closed, each account has its own daily upload budget, from whatever address, and the page says "Your account has used up its uploads for now" when that is spent. Before, one colleague's video stopped the whole office until the next day (11f501f, 21f3778; D053).
 - While the server cannot reach its S3 storage, uploads and downloads are refused within 10 seconds and the page says so. A download is no longer counted for it: a one-download link used to be gone although nobody had got the file (c916e7e; D054).
 - A link opens when punctuation, a closing bracket or a quotation mark stuck to its end, and so do delete and invitation links. Such a link was called incomplete (9da5224; D055).
-- Deleting a file ends downloads of it that are running, within a minute. They used to go on to their end (93eaf1f; D052).
+- Deleting a file, or the account that keeps it, ends downloads of it that are running, within a minute (93eaf1f, 5892bdc; D052).
 
 ### Operators
 
