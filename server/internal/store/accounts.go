@@ -192,12 +192,16 @@ func restartSignIns(ctx context.Context, tx *sql.Tx, userID int64, r Renewal) er
 }
 
 // DeleteUser spends f and removes the account and, through the cascade, its
-// sessions and second-step state. Its files expire at now, so their links
-// stop working and cleanup removes them; a download already granted
-// finishes.
+// sessions and second-step state. Its files expire at now and lose their
+// download tokens, as in EndFile, so nothing of them can be fetched any more
+// and cleanup removes them.
 func (s *Store) DeleteUser(ctx context.Context, userID int64, now time.Time, f *Factor) error {
 	return inTx(ctx, s.db, func(tx *sql.Tx) error {
 		if err := s.spend(ctx, tx, userID, f); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM download_tokens WHERE file_id IN (SELECT id FROM files WHERE user_id = ?)`, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
