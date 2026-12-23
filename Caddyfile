@@ -44,3 +44,10 @@ http://{$VAULT_DOMAIN:localhost} {
 {$VAULT_DOMAIN:localhost} {
 	reverse_proxy vaultd:8080
 }
+
+# Any other host, such as the server's address: without this block Caddy
+# answers it with an empty 200, also while vaultd is down, so a probe by
+# address would never fail. 421 is vaultd's own answer to such a host (D022).
+http://, https:// {
+	respond 421
+}

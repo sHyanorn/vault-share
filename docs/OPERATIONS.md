@@ -154,6 +154,7 @@ When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` acc
 - 128 MiB is a fixed floor under which the database soon fails. Uploads leave 144 MiB free: see [when it fills up](#when-it-fills-up).
 - The check reads one row. It does not find damaged pages elsewhere in the database, and vaultd runs no integrity check at startup. `sqlite3 vault.db "PRAGMA integrity_check"` on a backup does.
 - Compose defines no health check for the vaultd container; probe `/healthz` from outside.
+- Probe it by the server's name. By address, or by any other name, Caddy answers 421, whether vaultd runs or not. Up to v1.1.0 that answer was an empty 200, so a monitor set up by address never noticed an outage.
 
 ## When it fills up
 

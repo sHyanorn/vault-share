@@ -328,6 +328,18 @@ jobs:
             grep -F "\"uri\":\"$uri\"" caddy.log | grep -qF '"status":502' || { cat caddy.log; exit 1; }
           done
           if grep -F "$secret" caddy.log; then exit 1; fi
+      # vaultd is still stopped. A probe by address must not read as up: an
+      # error without content on both ports (D033). A client that names the
+      # site but sends no SNI, as curl with a Host header, still reaches it.
+      - name: A host that is no site gets an error
+        run: |
+          for probe in "421 https://127.0.0.1:8443" "421 http://127.0.0.1:8080" \
+            "421 https://localhost:8443 other.example" "421 http://localhost:8080 other.example" \
+            "502 https://127.0.0.1:8443 localhost" "308 http://127.0.0.1:8080 localhost"; do
+            read -r want url host <<< "$probe"
+            answer=$(curl --silent --insecure --write-out '%{http_code}' ${host:+--header "Host: $host"} "$url/healthz")
+            test "$answer" = "$want" || { echo "$url $host: answered $answer, want $want and no content"; exit 1; }
+          done
       # The manual's backup and restore for Compose, read from
       # docs/OPERATIONS.md and run as pasted in the stack's own directory (F76).
       - name: Restore a backup with the manual's commands
