@@ -75,6 +75,8 @@ export function describeError(error: unknown, task: Task): string {
     case 'upload':
       if (error instanceof ApiError && error.code === 'rate_limited')
         return `Too many uploads from your network. ${tryAgain(error)}`
+      if (error instanceof ApiError && error.code === 'account_budget')
+        return `Your account has used up its uploads for now. ${tryAgain(error)}`
       if (error instanceof UnreadableFileError)
         return 'The file could not be read. It may have been moved, changed or deleted. Nothing was shared.'
       return 'Something went wrong. Nothing was shared.'

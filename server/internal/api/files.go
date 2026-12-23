@@ -64,16 +64,18 @@ var transferRetryAfter = strconv.Itoa(int(transferGrace / time.Second))
 var encoding = base64.RawURLEncoding.Strict()
 
 type files struct {
-	store        *store.Store
-	blobs        blob.Store
-	audit        *audit.Recorder
-	challenges   *challenger
-	locks        *lockouts
-	storage      *limiterSet
-	maxFileBytes int64
-	quota        int64
-	now          func() time.Time
-	log          *slog.Logger
+	store      *store.Store
+	blobs      blob.Store
+	audit      *audit.Recorder
+	challenges *challenger
+	locks      *lockouts
+	storage    *limiterSet
+	// accountUploads tells that every create has an account.
+	accountUploads bool
+	maxFileBytes   int64
+	quota          int64
+	now            func() time.Time
+	log            *slog.Logger
 
 	// transfers maps the hash of a download token to its running transfer.
 	transfers sync.Map
@@ -131,11 +133,8 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := encoding.EncodeToString(randomBytes(idBytes))
 	user := sessionFrom(ctx).user.ID
-	bucket, charge := bucketFrom(ctx), store.Charge(req.Size, len(meta))
-	wait, ok := h.storage.take(bucket, charge)
-	if !ok {
-		w.Header().Set("Retry-After", retryAfter(wait))
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
+	budget, charge := h.budgetOf(ctx, user), store.Charge(req.Size, len(meta))
+	if !h.spend(w, budget, charge) {
 		return
 	}
 
@@ -161,12 +160,12 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		return room - health.UploadReserveBytes, err
 	})
 	if err != nil {
-		h.storage.give(bucket, charge)
+		h.storage.give(budget, charge)
 		internalError(w, h.log, "create file", err)
 		return
 	}
 	if !admission.Created {
-		h.storage.give(bucket, charge)
+		h.storage.give(budget, charge)
 		h.logRefusal(charge, admission)
 		storageFull(w)
 		return
@@ -179,6 +178,44 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		UploadURL:  "/api/v1/files/" + id + "/content",
 		ExpiresAt:  f.ExpiresAt.Unix(),
 	})
+}
+
+// accountBudget starts the key of a budget that is an account's. No address
+// starts this way.
+const accountBudget = "account|"
+
+// budgetOf is the key of the storage budget that pays for a file of the
+// account userID, or of none. An account that the operator let in has its
+// own: an invitation makes one account, so nobody else gains a second
+// budget. Everybody else shares the one of their address, since a stranger
+// can open accounts there at will (D053).
+func (h *files) budgetOf(ctx context.Context, userID int64) string {
+	if h.accountUploads && userID != 0 {
+		invited, err := h.store.Invited(ctx, userID)
+		if err != nil {
+			h.log.Error("look for the account's invitation", "err", err)
+		}
+		if invited {
+			return accountBudget + strconv.FormatInt(userID, 10)
+		}
+	}
+	return bucketFrom(ctx)
+}
+
+// spend takes n bytes from the storage budget, or answers 429 and whose
+// budget it is.
+func (h *files) spend(w http.ResponseWriter, budget string, n int64) bool {
+	wait, ok := h.storage.take(budget, n)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", retryAfter(wait))
+	if strings.HasPrefix(budget, accountBudget) {
+		writeError(w, http.StatusTooManyRequests, "account_budget", "the account's storage budget is used up, try again later")
+	} else {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
+	}
+	return false
 }
 
 // logRefusal tells the operator which limit a create of charge bytes met.
@@ -234,9 +271,7 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What an earlier upload brought is written again, so it is charged again.
-	if wait, ok := h.storage.take(bucketFrom(ctx), f.Received); !ok {
-		w.Header().Set("Retry-After", retryAfter(wait))
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "storage budget used up, try again later")
+	if !h.spend(w, h.budgetOf(ctx, f.UserID), f.Received) {
 		return
 	}
 	// The body has until the share expires, and at most maxTransferTime.
@@ -656,7 +691,7 @@ func (h *files) remove(w http.ResponseWriter, r *http.Request) {
 		internalError(w, h.log, "delete file", err)
 		return
 	}
-	h.storage.give(bucketFrom(ctx), unspent(f, h.now()))
+	h.storage.give(h.budgetOf(ctx, f.UserID), unspent(f, h.now()))
 	h.audit.Record(ctx, audit.FileDeleted, f.ID, clientFrom(ctx))
 	w.WriteHeader(http.StatusNoContent)
 }

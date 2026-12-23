@@ -20,6 +20,14 @@ describe('describeError', () => {
     )
   })
 
+  it('says whose budget is used up', () => {
+    expect(
+      describeError(new ApiError(429, 'account_budget', 14_400), 'upload'),
+    ).toBe(
+      'Your account has used up its uploads for now. Try again in 4 hours.',
+    )
+  })
+
   it('says how long to wait when the server does', () => {
     const tooMany = (retryAfter?: number) =>
       describeError(new ApiError(429, 'rate_limited', retryAfter), 'upload')
