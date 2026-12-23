@@ -74,6 +74,14 @@ func (s *Store) CreateInvitedUser(ctx context.Context, u User, max int, tokenHas
 	return id, err
 }
 
+// Invited reports whether the account was made with an invitation. Its row
+// names no account, but CreateInvitedUser writes one time to both, and an
+// uninvited account made in the same second gains nothing worth the race
+// (D053).
+func (s *Store) Invited(ctx context.Context, userID int64) (bool, error) {
+	return s.exists(ctx, `SELECT 1 FROM users u JOIN invitations i ON i.used_at = u.created_at WHERE u.id = ?`, userID)
+}
+
 // OpenInvitations lists the invitations that can still make an account,
 // oldest first.
 func (s *Store) OpenInvitations(ctx context.Context, now time.Time) ([]Invitation, error) {

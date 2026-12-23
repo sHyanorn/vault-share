@@ -102,18 +102,19 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		limits.Storage.Burst = int(need) // #nosec G115 -- bounded by the configured file size
 	}
 	h := &files{
-		store:        opts.Store,
-		blobs:        opts.Blobs,
-		audit:        opts.Audit,
-		challenges:   newChallenger(),
-		locks:        newLockouts(lockoutFailures, now),
-		storage:      newLimiterSet(limits.Storage, now),
-		maxFileBytes: opts.MaxFileBytes,
-		quota:        opts.MaxTotalBytes,
-		now:          now,
-		log:          opts.Logger,
-		uploads:      newInProgress(maxUploadsPerClient),
-		downloads:    newInProgress(maxDownloadsPerClient),
+		store:          opts.Store,
+		blobs:          opts.Blobs,
+		audit:          opts.Audit,
+		challenges:     newChallenger(),
+		locks:          newLockouts(lockoutFailures, now),
+		storage:        newLimiterSet(limits.Storage, now),
+		accountUploads: opts.AccountUploads,
+		maxFileBytes:   opts.MaxFileBytes,
+		quota:          opts.MaxTotalBytes,
+		now:            now,
+		log:            opts.Logger,
+		uploads:        newInProgress(maxUploadsPerClient),
+		downloads:      newInProgress(maxDownloadsPerClient),
 	}
 
 	a := &accounts{

@@ -39,7 +39,7 @@ sequenceDiagram
 - **Integrity.** Each record carries its index and the last one is marked, so a changed, reordered or cut file fails to decrypt.
 - **What the server keeps.** Ciphertext, the encrypted name, hashes of the tokens, and the auth key, which proves that a request comes from someone holding the link and decrypts nothing.
 - **Accounts.** Argon2id turns the account password into a master key in the browser. The browser seals each file's share secret, link key and delete token under a random account key, and only the browser opens them. Sessions use an HttpOnly `__Host-` cookie with SameSite=Strict. Two-factor sign-in with TOTP is optional.
-- **Hardening.** A strict Content Security Policy, HSTS, `no-referrer`, COOP, COEP and CORP. Missing, expired and used-up files and wrong tokens all get the same 404. Each client has its own rate limits, storage quota and daily budget, and failed sign-ins are counted per client, per account and per known browser. Dependencies, CI actions and images are pinned by version or digest, except the browser that Playwright installs in CI.
+- **Hardening.** A strict Content Security Policy, HSTS, `no-referrer`, COOP, COEP and CORP. Missing, expired and used-up files and wrong tokens all get the same 404. Each client has its own rate limits and daily budget, all share a storage quota, and failed sign-ins are counted per client, per account and per known browser. Dependencies, CI actions and images are pinned by version or digest, except the browser that Playwright installs in CI.
 
 Go 1.27.5 with chi and SQLite, React 19 with TypeScript and Vite, Caddy for TLS. Ciphertext lives on local disk or in an S3-compatible bucket.
 
@@ -86,7 +86,7 @@ The last command prints a link that makes one account, once, within 72 hours. Op
 To build the images yourself, put `git clone https://github.com/sHyanorn/vault-share && cd vault-share &&` in place of the first two lines. The clone's `compose.yaml` builds them.
 
 - **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one, and [two](docs/OPERATIONS.md#a-report-about-a-link) look up and end a link that somebody reports. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
-- **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
+- **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. Each account you invited may upload 4 GiB a day, or one file of the largest size.
 - **Upgrade.** Read the [changelog](CHANGELOG.md) first. Then, in the same directory, run the `curl` line and `docker compose up -d` again, or in a clone `git pull && docker compose up --build -d`: files, links and accounts stay. The operations manual has [the way from a clone to the images](docs/OPERATIONS.md#upgrade).
 
 The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a full disk, a Caddyfile of your own and older deployments.
@@ -118,7 +118,7 @@ The [test report](docs/security/TEST_REPORT.md#6-reproducing) shows how to run t
 - **A leaked link is a leaked file.** A password slows offline guessing down, but cannot stop it. The [threat model](docs/security/THREAT_MODEL.md) lists how the server can still tell that a password exists.
 - **What the server sees.** It knows each file's size, when it was uploaded and downloaded, and which account keeps it or, where uploads need an account, made it.
 - **Accounts.** A captured account password opens all the account's files. There is no password reset: a forgotten password loses the account and its list, while the links you shared keep working.
-- **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
+- **Limits are per address.** They count one IPv4 address or one IPv6 /64 as one client. Only the daily upload budget is an account's own, where uploads need an account and an invitation made it. An attacker with many addresses can fill the quota or load the CPU, which needs protection in front of the server.
 - **Single instance.** It runs as one process; its rate limits and lockouts live in memory.
 - **Slow and stalled transfers.** An upload or download is cut off once a minute passes without 64 KiB moving, and after 3 hours in all, which is enough for 1 GiB at 1 Mbit/s. An upload must also finish before its share expires. One address may have 20 uploads and 75 downloads in progress at once.
 - **Unconfirmed downloads.** The page confirms a download once the whole file has decrypted. A download never confirmed, because the page closed first or the client was not the web page, keeps the file and its token until 3 hours 5 minutes after the token was issued, even when it took the link's last download. Until then the browser that began it can start it over from the link, also when someone else uses that browser, and a transfer started then can run for 3 hours more.

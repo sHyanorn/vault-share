@@ -196,7 +196,7 @@ All errors use the format `{"error":{"code":"...","message":"..."}}`. Nonexisten
 - Requests from other sites are refused, and the API answers only for its own host (D022); session cookies are `__Host-`, HttpOnly and SameSite=Strict (D027, D028)
 - Sessions end after an hour without use or a day after sign-in; sign-in failures are counted per client, per account and per known browser (D027); second steps have their own lockout and cannot be replayed (D029)
 - Request body size limits and timeouts
-- Total storage quota and a per-client daily storage budget
+- Total storage quota and a daily storage budget, per account for accounts that were invited where uploads need one, else per client (D053)
 - File ids and tokens use cryptographically secure random numbers
 - CI runs gosec, govulncheck, npm audit, Semgrep, and an OWASP ZAP baseline scan
 - Containers run as a non-root user, with a read-only filesystem and a minimal image
