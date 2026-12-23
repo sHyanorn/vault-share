@@ -173,12 +173,16 @@ func connect(path string) (*sql.DB, error) {
 	// Transactions take the write lock when they begin. A deferred one that
 	// reads before it writes fails at once, past busy_timeout, when another
 	// connection wrote in between.
+	// Temporary files stay in memory: the image has no directory for them, and
+	// SQLite wants one once a statement in a transaction changes some 40 files
+	// (D051).
 	dsn := "file:" + path +
 		"?mode=rw" +
 		"&_pragma=busy_timeout(5000)" +
 		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(ON)" +
+		"&_pragma=temp_store(MEMORY)" +
 		"&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

@@ -379,3 +379,51 @@ func TestExpireLinksInARestoredBackup(t *testing.T) {
 	}
 	stop()
 }
+
+// The image has no directory for temporary files, so SQLite must make none,
+// neither for the journal of a statement that changes many rows nor for a
+// long sort (F77). The directory it finds here is deleted already and takes
+// no new file, at least on ext4 as in CI; tmpfs would still take one.
+func TestCommandsNeedNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(dir, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser(t.Context(), store.User{Username: "alice", Salt: []byte{1}, SealedKey: []byte{1}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, err := sql.Open("sqlite", filepath.Join(dir, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+		INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash, downloads_left, expires_at, created_at, uploaded_at, user_id)
+		SELECT i, 1, zeroblob(1024), x'00', x'00', 1, 1 << 40, 1, 1, 1 FROM n;
+		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+		INSERT INTO audit_log (event, user_id, created_at) SELECT ?, i << 40, 1 << 40 FROM n`, audit.LoginSucceeded); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := os.Mkdir(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	open, err := os.Open(gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SQLITE_TMPDIR", fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), open.Fd()))
+	for _, args := range [][]string{{"accounts"}, {"expire-links"}, {"remove", "alice"}} {
+		if _, notes, err := operate(t, dir, args...); err != nil {
+			t.Errorf("%q: %v %s", args, err, notes)
+		}
+	}
+}

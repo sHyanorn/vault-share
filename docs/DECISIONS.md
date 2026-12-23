@@ -372,3 +372,12 @@
 - The restore for Compose first asks the image for the help of `expire-links`. An image without it would fail only after the data is replaced, and the start that follows an upgrade would then serve the backup's links. The question gets a data directory that cannot exist, because v1.0.1 ignores arguments and would run as a second server
 - It then reads the archive to its end and looks for `vault.db` in it before it empties the data directory, so a missing or cut backup, or a paste in the wrong directory, costs a working server nothing but the stop. It prints a line between the two, since after it only the whole block may start vaultd. `--init` lets a hang-up end the container: as its first process the shell ignored it, and went on to replace the data after the connection had dropped
 - Trade-off: the operator can still leave the step out, and vaultd cannot tell a restored database from its own. Links that nobody used since the backup end too, since nothing tells them apart
+
+## D051 SQLite keeps its temporary files in memory
+- Date: 2026-12-23
+- Decision: every connection to the database sets `temp_store(MEMORY)`
+- Rationale: to undo a single statement within a transaction, SQLite keeps the pages it changes, and above 64 KiB it moves them to a temporary file. Some 40 files of an account reach that. A sort does the same above 2 MB. Compose runs the image read-only, so there is no directory for such a file, and the statement failed (F77). The setting holds for the server, every command and a vaultd outside the image, and no compose file has to change
+- Cost: about 3 KiB of memory for each share that one statement changes, for one to three seconds. `expire-links` and `remove` peak at 44 MiB with 10,000 shares, 295 MiB with 100,000 and 922 MiB with 327,680, the most that the default quota admits, where a file kept them at 20 MiB. `accounts` peaks at 77 MiB with the full audit log of 1,000,000 entries, up from 23
+- Rejected: `SQLITE_TMPDIR=/data` in the image. It keeps the memory at 20 MiB, but holds for the image alone and takes the same room on the disk, where an operator may be removing an account because the disk is full. A tmpfs on `/tmp` is memory too, and every compose file would need it
+- Restore: `expire-links` still runs after the old data is replaced (D050). To run it before, the backup would have to be unpacked beside the old data, which needs room for both, or its database apart from its files, in two more steps
+- Trade-off: a restore with several 100,000 links needs a host with a gigabyte of free memory

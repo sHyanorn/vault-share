@@ -9,15 +9,20 @@ stack ends.
 A link burned after the backup must stay burned, a restore that stops halfway
 must leave vaultd down (F76), and one whose archive is missing or cut, whose
 image has no expire-links or whose connection drops while the archive is read
-must leave the data alone. Exits 1 when a check fails.
+must leave the data alone. The backup holds hundreds of shares, so that SQLite
+would want a temporary file, which the image has no place for (F77); two
+accounts own them, and both ways to end an account must work too. Exits 1 when
+a check fails.
 """
 
 import argparse
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -51,6 +56,28 @@ def failing(directory, word):
     docker.write_text(f'#!/bin/sh\ncase "$*" in *" {word}") exit 1 ;; esac\nexec {shutil.which("docker")} "$@"\n')
     docker.chmod(0o755)
     return f"{directory}:{os.environ['PATH']}"
+
+
+def fill(share, owners):
+    """Gives each owner 300 copies of the share, straight into the database of
+    the stopped vaultd: the API makes ten a minute."""
+    subprocess.run(["docker", "compose", "stop", "vaultd"], check=True)
+    container = subprocess.run(["docker", "compose", "ps", "-aq", "vaultd"], capture_output=True, text=True, check=True).stdout.split()[0]
+    busybox = ["docker", "run", "--rm", "-i", "--volumes-from", container, BUSYBOX, "sh", "-c"]
+    with tempfile.NamedTemporaryFile() as copy:
+        subprocess.run([*busybox, "cat /data/vault.db"], stdout=copy, check=True)
+        db = sqlite3.connect(copy.name)
+        for owner in owners:
+            db.executemany("""
+                INSERT INTO files (id, size_bytes, meta_ciphertext, auth_key, owner_token_hash, downloads_left, expires_at, created_at, uploaded_at, charge, user_id)
+                SELECT ?, size_bytes, zeroblob(1052), auth_key, owner_token_hash, downloads_left, expires_at, created_at, uploaded_at, charge,
+                    (SELECT id FROM users WHERE username = ?) FROM files WHERE id = ?""",
+                           ((blackbox.random_id(), owner.username, share.id) for _ in range(300)))
+        db.commit()
+        db.close()
+        copy.seek(0)
+        subprocess.run([*busybox, "cat > /data/vault.db"], stdin=copy, check=True)
+    subprocess.run(["docker", "compose", "start", "vaultd"], check=True)
 
 
 def cut():
@@ -119,10 +146,24 @@ def main():
     subprocess.run(["docker", "compose", "run", "--name", "restore-checks-left", "vaultd", "accounts"], check=True)
     burned, live = t.ready(max_downloads=1), t.ready()
     begun = t.grant(live).json()["token"]
+    owners = [blackbox.Account("many-" + secrets.token_hex(5)) for _ in range(2)]
+    for owner in owners:
+        owner.absorb(t.sign_up(owner))
+    fill(live, owners)
     if paste(block("Backup with vaultd stopped")) or not healthy(30) or not ARCHIVE.exists():
         sys.exit("the backup failed")
     t.received(burned.id, t.grant(burned).json()["token"])
     t.ok(t.grant(burned).status == 404, "a link is burned after the backup")
+
+    def signed_in(owner):
+        return t.c.request("GET", blackbox.SESSION, headers=owner.headers()).status == 200
+
+    removed, deleted = owners
+    t.ok(signed_in(removed) and signed_in(deleted), "two accounts with 300 files each are signed in")
+    code = subprocess.run(["docker", "compose", "exec", "-T", "vaultd", "/vaultd", "remove", removed.username]).returncode
+    t.ok(code == 0 and not signed_in(removed), "the operator's remove ends the first and its session", f"exit {code}")
+    r = t.c.json("DELETE", blackbox.ACCOUNT, {"auth": blackbox.b64(deleted.auth)}, deleted.headers())
+    t.ok(r.status == 204 and not signed_in(deleted), "its owner's deletion ends the second", f"status {r.status}")
 
     restore = block("Restore")
     with tempfile.TemporaryDirectory() as directory:
