@@ -58,7 +58,7 @@ SQLite moves the journal of a large change, or a long sort, to a temporary file,
 
 | What | Fails from | Since |
 |---|---|---|
-| "Delete account" in the web page, with "internal error" | about 40 files in the account | v1.0.0 |
+| "Delete account" in the web page, with "Something went wrong. Try again." | about 40 files in the account | v1.0.0 |
 | `vaultd remove NAME` | about 40 files in the account | v1.1.0 |
 | `vaultd accounts` | about 64,000 sign-ins in the audit log | v1.1.0 |
 | The restore of docs/OPERATIONS.md, at `expire-links` | about 40 links in the backup | v1.2.0 |
@@ -67,9 +67,15 @@ Nothing was left half done. An account that could not be ended stayed whole, wit
 
 ### Upgrading from v1.2.0
 
-**After a restore that failed,** do not run `docker compose up`, which would bring burned links back. Run only the `curl` line below, or in a clone `git pull && docker compose build`, and then the whole restore block of docs/OPERATIONS.md again with the same backup.
+**After a restore that failed,** do not run `docker compose up`, which would bring burned links back. Get the new version without starting it: in a clone with `git pull && docker compose build`, and with the published images by this command alone, in the same directory:
 
-Otherwise, in the same directory, with the published images:
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml
+```
+
+Then run the whole restore block of docs/OPERATIONS.md again with the same backup.
+
+**In every other case,** in the same directory, with the published images:
 
 ```bash
 curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
@@ -85,6 +91,8 @@ With a clone, `git pull && docker compose up --build -d`. Files, links, accounts
 ```bash
 docker compose exec -e SQLITE_TMPDIR=/data vaultd /vaultd remove NAME
 ```
+
+This also ends the account of a user whose "Delete account" fails.
 
 In the restore block of v1.2.0, the line with `expire-links &&` becomes:
 

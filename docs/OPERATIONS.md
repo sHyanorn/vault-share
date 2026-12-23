@@ -82,7 +82,13 @@ A backup that fails leaves the last archive as it was. The copy of the database 
 
 Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd last, and only when every step before it succeeded: a step that fails never starts it.
 
-A restore needs v1.2.1 or later, while the backup may be older. v1.2.0 fails at `expire-links` when the backup holds more than about 40 links, and by then the old data is gone. Where `compose.yaml` is older, first run only the `curl` line of [Upgrade](#upgrade), or in a clone `git pull && docker compose build`. Make no new backup at this point, since it would overwrite the one you restore, and run no `docker compose up`.
+A restore needs v1.2.1 or later, while the backup may be older. v1.2.0 fails at `expire-links` when the backup holds more than about 40 links, and by then the old data is gone. Where `compose.yaml` is older, first get the new version without starting it: in a clone with `git pull && docker compose build`, and with the published images by this command alone:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml
+```
+
+Make no new backup at this point, since it would overwrite the one you restore, and run no `docker compose up`, which [Upgrade](#upgrade) has after this command.
 
 Under Compose, on the same host or on a new one, in the directory with `compose.yaml`, `.env` and the backup:
 
