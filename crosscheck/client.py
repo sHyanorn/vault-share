@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import sys
+import time
 import unicodedata
 import urllib.parse
 from base64 import urlsafe_b64decode, urlsafe_b64encode
@@ -51,7 +52,11 @@ class Client:
         data = answer.read()
         connection.close()
         if answer.status >= 400:
-            raise Refused(answer.status, json.loads(data)["error"]["code"])
+            code = json.loads(data)["error"]["code"]
+            if code == "rate_limited":
+                time.sleep(int(answer.headers["Retry-After"]))
+                return self.request(method, path, body, headers)
+            raise Refused(answer.status, code)
         for value in answer.headers.get_all("Set-Cookie") or []:
             if value.startswith("__Host-vault_session="):
                 self.cookie = value.split(";")[0]
@@ -101,17 +106,18 @@ def auth_secret(password: str, salt: bytes) -> bytes:
     return vs.hkdf(master, b"", b"vault-share/account-auth", 32)
 
 
-def refusal(call, *args) -> str:
+def expect(refusal: str, call, *args) -> None:
     try:
         call(*args)
+        got = "accepted"
     except Refused as refused:
-        return str(refused)
-    return "accepted"
+        got = str(refused)
+    assert got == refusal, f"{got}, expected {refusal}"
 
 
 def main() -> None:
     client = Client(sys.argv[1].rstrip("/"))
-    assert refusal(client.share, "x", b"x", 3600, 1) == "401 unauthenticated"
+    expect("401 unauthenticated", client.share, "x", b"x", 3600, 1)
     username, password, salt = "client-" + secrets.token_hex(5), secrets.token_urlsafe(16), os.urandom(16)
     Client(client.base).request("POST", "/api/v1/account", {
         "username": username, "salt": b64(salt), "auth": b64(auth_secret(password, salt)), "sealed_key": b64(os.urandom(60))})
@@ -122,11 +128,11 @@ def main() -> None:
             content = os.urandom(size)
             link, _ = client.share("résumé.pdf", content, 3600, 1, file_password)
             assert recipient.fetch(link + ").", file_password) == ("résumé.pdf", content)
-            assert refusal(recipient.fetch, link, file_password) == "404 not_found", "a used link opened again"
+            expect("404 not_found", recipient.fetch, link, file_password)
             print(f"{size} bytes, password {bool(file_password)}: shared, downloaded once, gone")
     link, owner_token = client.share("x", b"x", 86400, 100)
     client.delete(link, owner_token)
-    assert refusal(recipient.fetch, link) == "404 not_found", "a deleted link opened"
+    expect("404 not_found", recipient.fetch, link)
 
 
 if __name__ == "__main__":
