@@ -70,8 +70,14 @@ func TestDeleteUserExpiresItsFiles(t *testing.T) {
 	}
 	s.KeepFile(ctx, "hers", alice, []byte("entry"), t0)
 	now := t0.Add(time.Hour)
+	for _, id := range []string{"hers", "anonymous"} {
+		grant(t, s, id, "token "+id, now.Add(time.Hour))
+	}
 	if err := s.DeleteUser(ctx, alice, now, nil); err != nil {
 		t.Fatal(err)
+	}
+	if hers, other := tokens(t, s, "hers"), tokens(t, s, "anonymous"); hers != 0 || other != 1 {
+		t.Errorf("granted downloads after deletion: %d of hers, %d of another file; want 0 and 1", hers, other)
 	}
 	hers, _ := s.GetFile(ctx, "hers")
 	other, _ := s.GetFile(ctx, "anonymous")
