@@ -88,3 +88,4 @@
 - [x] Server setup in the README from the published images, run in CI
 - [x] An error for hosts that are no site, so probes by address fail (D033)
 - [x] Temporary files of SQLite kept in memory, with hundreds of shares in the restore checks (F77, D051)
+- [x] Commands that look up and end one link (D052)

@@ -301,8 +301,8 @@ func TestDownloadTokensAreOneTime(t *testing.T) {
 		at   time.Time
 		want bool
 	}{{"file-a", t0, true}, {"other", t0, false}, {"file-a", t0.Add(6 * time.Minute), false}} {
-		if ok, err := s.DownloadTokenValid(ctx, c.file, hash, c.at); err != nil || ok != c.want {
-			t.Errorf("DownloadTokenValid(%s, %v) = %v %v", c.file, c.at, ok, err)
+		if expires, err := s.DownloadTokenExpiry(ctx, c.file, hash); c.at.Before(expires) != c.want || (err != nil) != (c.file == "other") {
+			t.Errorf("DownloadTokenExpiry(%s) = %v %v, want it valid at %v: %v", c.file, expires, err, c.at, c.want)
 		}
 	}
 	if ok, _ := s.ConsumeDownloadToken(ctx, "file-a", hash, t0); !ok {
@@ -311,8 +311,8 @@ func TestDownloadTokensAreOneTime(t *testing.T) {
 	if ok, _ := s.ConsumeDownloadToken(ctx, "file-a", hash, t0); ok {
 		t.Error("token accepted twice")
 	}
-	if ok, _ := s.DownloadTokenValid(ctx, "file-a", hash, t0); ok {
-		t.Error("a used token is still valid")
+	if _, err := s.DownloadTokenExpiry(ctx, "file-a", hash); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a used token is still there: %v", err)
 	}
 }
 
@@ -389,7 +389,7 @@ func TestExpireFilesEndsTheBackupsShares(t *testing.T) {
 	if _, granted, err := s.GrantDownload(ctx, f.ID, []byte("token"), now, now.Add(time.Minute)); err != nil || granted {
 		t.Errorf("the burned file grants a download after it: %v", err)
 	}
-	if valid, err := s.DownloadTokenValid(ctx, f.ID, hash, now); err != nil || valid {
+	if _, err := s.DownloadTokenExpiry(ctx, f.ID, hash); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a download token from before the backup is valid after it: %v", err)
 	}
 	purges, err := s.Purgeable(ctx, now)

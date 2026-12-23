@@ -112,8 +112,8 @@ func cutDownload(t *testing.T, e *env, paused *pausedBlobs, id, token string) []
 	got := make([]byte, paused.cut)
 	if n, err := io.ReadFull(resp.Body, got); err != nil {
 		raw, _ := encoding.DecodeString(token)
-		valid, _ := e.store.DownloadTokenValid(context.Background(), id, hashToken(raw), e.clock())
-		t.Fatalf("first transfer: %d of the %d bytes before the cut arrived (%v); token still valid: %t", n, paused.cut, err, valid)
+		expires, _ := e.store.DownloadTokenExpiry(context.Background(), id, hashToken(raw))
+		t.Fatalf("first transfer: %d of the %d bytes before the cut arrived (%v); token expires %v", n, paused.cut, err, expires)
 	}
 	// A reset, unlike the HTTP client's close, is in effect when Close
 	// returns, so the server's next write fails.
@@ -253,7 +253,8 @@ func TestConfirmationOutlivesItsClient(t *testing.T) {
 	raw, _ := encoding.DecodeString(dl.Token)
 	valid := true
 	for end := time.Now().Add(5 * time.Second); valid && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if valid, err = st.DownloadTokenValid(context.Background(), sh.id, hashToken(raw), e.clock()); err != nil {
+		_, err := st.DownloadTokenExpiry(context.Background(), sh.id, hashToken(raw))
+		if valid = err == nil; !valid && !errors.Is(err, store.ErrNotFound) {
 			t.Fatal(err)
 		}
 	}
@@ -552,5 +553,57 @@ func TestUnknownTokenKeepsTheReadTimeout(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown token: %d, want 404", resp.StatusCode)
+	}
+}
+
+// Whoever acts on a report ends the downloads that run too (D052). A token
+// that only expires leaves its transfer to end by itself (D014).
+func TestATokenTakenBackEndsItsTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(e *env, id string) error
+		cut  bool
+	}{
+		{"by the operator", func(e *env, id string) error {
+			_, err := e.store.EndFile(context.Background(), id, e.clock())
+			return err
+		}, true},
+		{"expired", func(e *env, _ string) error {
+			e.advance(downloadTokenTTL + maxTransferTime)
+			return e.job.Run(context.Background())
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			slow := httptest.NewUnstartedServer(e.srv.Config.Handler)
+			slow.Listener = smallBuffers{slow.Listener}
+			slow.Start()
+			t.Cleanup(slow.Close)
+			sh := e.shared(resumeSize, 1, 3600)
+			dl, _ := e.token(sh)
+			conn, err := net.Dial("tcp", slow.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+			fmt.Fprintf(conn, "GET /api/v1/files/%s/content?token=%s HTTP/1.1\r\nHost: %s\r\n\r\n", sh.id, dl.Token, testHost)
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.end(e, sh.id); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(tokenCheckEvery) // while the server's writes block
+			got, err := io.ReadAll(resp.Body)
+			if cut := err != nil && len(got) < resumeSize/2; cut != tc.cut {
+				t.Errorf("%d of %d bytes arrived (%v), want the transfer cut: %v", len(got), resumeSize, err, tc.cut)
+			}
+			if status, _, _ := e.content(sh.id, dl.Token); status != http.StatusNotFound {
+				t.Errorf("the token fetches the content again: %d", status)
+			}
+		})
 	}
 }

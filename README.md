@@ -85,7 +85,7 @@ The last command prints a link that makes one account, once, within 72 hours. Op
 
 To build the images yourself, put `git clone https://github.com/sHyanorn/vault-share && cd vault-share &&` in place of the first two lines. The clone's `compose.yaml` builds them.
 
-- **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
+- **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one, and [two](docs/OPERATIONS.md#a-report-about-a-link) look up and end a link that somebody reports. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
 - **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
 - **Upgrade.** Read the [changelog](CHANGELOG.md) first. Then, in the same directory, run the `curl` line and `docker compose up -d` again, or in a clone `git pull && docker compose up --build -d`: files, links and accounts stay. The operations manual has [the way from a clone to the images](docs/OPERATIONS.md#upgrade).
 

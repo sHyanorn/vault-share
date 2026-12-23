@@ -154,7 +154,7 @@ recovery_codes
   user_id, code_hash
 
 audit_log
-  id, event, file_id, user_id, ip_hash, ua_hash, created_at
+  id, event, file_id, user_id, ip_hash, ua_hash, created_at   -- user_id also at a create that needs an account (D052)
 ```
 
 The server never sees a file's password (D019); the threat model lists how it can still tell that one exists. The audit log stores the client address and user agent only as keyed hashes, balancing traceability and privacy (D018). The server knows which files an account keeps and, where uploads need an account, which it made. Tokens, tickets, invitations and recovery codes are kept as SHA-256 hashes; the account password never reaches the server (D026).

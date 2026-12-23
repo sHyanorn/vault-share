@@ -90,6 +90,40 @@ func newJob(t *testing.T, logger *slog.Logger) (*Job, *blob.Disk, func(time.Dura
 	return New(st, disk, auditor, logger, clock), disk, func(d time.Duration) { now = now.Add(d) }
 }
 
+// The operator reads in the log how a link ended (D052).
+func TestAUsedUpFileIsNotRecordedAsExpired(t *testing.T) {
+	job, _, advance := newJob(t, slog.New(slog.DiscardHandler))
+	ctx := context.Background()
+	for _, id := range []string{"used-up", "expired"} {
+		f := store.File{ID: strings.Repeat("A", 22-len(id)) + id, SizeBytes: 1, DownloadsLeft: 1, MetaCiphertext: []byte{1}, AuthKey: []byte{1}, OwnerTokenHash: []byte{1},
+			CreatedAt: job.now(), ExpiresAt: job.now().Add(time.Hour)}
+		if _, err := job.store.CreateFile(ctx, f, 1<<30, func() (int64, error) { return 1 << 30, nil }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := job.store.MarkUploaded(ctx, f.ID, job.now()); err != nil {
+			t.Fatal(err)
+		}
+		if id == "used-up" { // and never confirmed
+			if _, _, err := job.store.GrantDownload(ctx, f.ID, []byte("token"), job.now(), job.now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	advance(time.Hour)
+	if err := job.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := job.store.RecentAudit(ctx, 10)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries %+v, %v; want two", entries, err)
+	}
+	for _, e := range entries {
+		if want := map[bool]string{true: audit.FileUsedUp, false: audit.FilePurged}[strings.HasSuffix(e.FileID, "used-up")]; e.Event != want {
+			t.Errorf("%s: %s, want %s", e.FileID, e.Event, want)
+		}
+	}
+}
+
 // putOrphans stores n blobs that have no record.
 func putOrphans(t *testing.T, disk *blob.Disk, n int) {
 	t.Helper()

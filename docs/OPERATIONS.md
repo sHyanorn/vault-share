@@ -145,6 +145,22 @@ With the server stopped, put `docker compose run --rm vaultd` in place of `docke
 - **Remove.** It asks nothing. The account's sessions end at once, none of its links opens any more, and cleanup deletes its files within a minute. Three things take longer. A file with a download that was granted and never confirmed stays on the disk for up to 3 hours and 5 minutes after the grant, and until then whoever holds that download's token fetches the ciphertext as often as they like. An upload that is running goes on to its end, at most 3 hours, and is then refused and deleted. A file whose content never arrived holds its part of the quota for up to an hour after its create. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
 - **Limits.** An address can sign up five times an hour, refused attempts included. Each invitation has these five for itself, so colleagues behind one address do not wait for each other.
 
+## A report about a link
+
+Somebody reports what a link of your server gives out. You cannot see the file: its content and its name are encrypted, and the key is only in the link. Whoever sent you the whole link has given you the key too, so you could open it as they did, which takes one of its downloads.
+
+```bash
+docker compose exec vaultd /vaultd show      # what is known of one link
+docker compose exec vaultd /vaultd delete    # end it
+```
+
+Both ask for the link. Paste it whole and press Enter: the key goes nowhere, neither into the output nor into a log. Do not put the link behind the command, where the shell's history keeps it with its key. The 22 characters after `/f/` do alone, and may stand there. With the server stopped, put `docker compose run --rm vaultd` in place of `docker compose exec vaultd /vaultd`, as for the commands above.
+
+- **`show`** says whether the link still opens and if not why, when it was made and ends, the size, the downloads left, the account, and when downloads were granted and confirmed. A confirmed one arrived whole; one that is not may have too, since only the web page confirms. Of a link that has ended, the account and the times come from the audit log, which keeps each entry for 30 days, or less once it holds 1,000,000. The account is known where uploads need one, and otherwise only while the link lives and only if its sender keeps it in My files. Nothing tells who downloaded.
+- **`delete`** ends the link at once, and with it every download already granted; one that is running stops within a minute. The server deletes the encrypted file within a minute, or within a minute of its next start, and tries again while the storage does not answer. An upload that is still running is refused at its end. It asks for no confirmation. What people have downloaded they keep.
+
+To the reporter: the link is ended, when that was, and that you can neither read the file nor call back copies already downloaded. If one account sends such links again and again, [`remove`](#who-may-upload) ends it with all its links.
+
 ## IPv6
 
 Give the domain an A record only. The Compose network is IPv4 only, so Docker passes every IPv6 visitor on with the address of its own gateway, and they all share the limits of one client. An AAAA record would need an IPv6 subnet on that network (`enable_ipv6`) and Docker's ip6tables, so that Caddy sees the visitors' own addresses; the project does not test that.

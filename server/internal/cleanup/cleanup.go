@@ -122,7 +122,11 @@ func (j *Job) purge(ctx context.Context, p store.Purge) (bool, error) {
 	if err := j.store.DeleteFile(ctx, p.ID); err != nil {
 		return false, fmt.Errorf("record %s: %w", p.ID, err)
 	}
-	j.audit.Record(ctx, audit.FilePurged, p.ID, audit.Client{})
+	event := audit.FilePurged
+	if p.UsedUp {
+		event = audit.FileUsedUp
+	}
+	j.audit.Record(ctx, event, p.ID, audit.Client{})
 	return true, nil
 }
 

@@ -50,6 +50,9 @@ const (
 	maxTransferTime       = 3 * time.Hour
 	maxUploadsPerClient   = 20
 	maxDownloadsPerClient = 75
+	// tokenCheckEvery spaces the looks a running download takes at its token,
+	// which the operator or the sender may take back (D052).
+	tokenCheckEvery = 5 * time.Second
 )
 
 var expiryOptions = map[int64]bool{3600: true, 86400: true, 604800: true}
@@ -126,6 +129,8 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	id := encoding.EncodeToString(randomBytes(idBytes))
+	user := sessionFrom(ctx).user.ID
 	bucket, charge := bucketFrom(ctx), store.Charge(req.Size, len(meta))
 	wait, ok := h.storage.take(bucket, charge)
 	if !ok {
@@ -135,7 +140,6 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := h.now()
-	id := encoding.EncodeToString(randomBytes(idBytes))
 	owner := randomBytes(tokenBytes)
 	f := store.File{
 		ID:             id,
@@ -148,7 +152,7 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:      now,
 		// Set where uploads need an account: the record goes with it, also
 		// when the page could not add it to My files (D049).
-		UserID: sessionFrom(ctx).user.ID,
+		UserID: user,
 	}
 	admission, err := h.store.CreateFile(ctx, f, h.quota, func() (int64, error) {
 		// On a full disk the database takes no writes, so downloads would
@@ -167,7 +171,7 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 		storageFull(w)
 		return
 	}
-	h.audit.Record(ctx, audit.FileCreated, id, clientFrom(ctx))
+	h.audit.RecordCreated(ctx, id, user, clientFrom(ctx))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, createResponse{
 		ID:         id,
@@ -409,7 +413,7 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a valid token gets the deadlines of a transfer.
 	tokenHash := hashToken(token)
-	if !h.tokenValid(w, r, id, tokenHash) {
+	if _, ok := h.tokenExpiry(w, r, id, tokenHash); !ok {
 		return
 	}
 	t := newTransfer(w)
@@ -428,8 +432,15 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 	}()
 	// The token may have been confirmed, or have expired, while the earlier
 	// transfer stopped.
-	if !h.tokenValid(w, r, id, tokenHash) {
+	expires, ok := h.tokenExpiry(w, r, id, tokenHash)
+	if !ok {
 		return
+	}
+	// A token that is gone before its time was taken back. One that expires
+	// leaves the transfer to end by itself (D014).
+	t.revoked = func() bool {
+		_, err := h.store.DownloadTokenExpiry(ctx, id, tokenHash)
+		return errors.Is(err, store.ErrNotFound) && h.now().Before(expires)
 	}
 	done, ok := h.downloads.start(bucketFrom(r.Context()))
 	if !ok {
@@ -498,21 +509,24 @@ func (h *files) received(w http.ResponseWriter, r *http.Request) {
 		notFound(w, r)
 		return
 	}
+	h.audit.Record(ctx, audit.DownloadConfirmed, id, clientFrom(ctx))
 	h.burn(ctx, id, now)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// tokenValid answers 404 unless the download token can fetch the file now.
-func (h *files) tokenValid(w http.ResponseWriter, r *http.Request, id string, tokenHash []byte) bool {
-	valid, err := h.store.DownloadTokenValid(r.Context(), id, tokenHash, h.now())
+// tokenExpiry returns when the download token expires, and answers 404 unless
+// it can fetch the file now.
+func (h *files) tokenExpiry(w http.ResponseWriter, r *http.Request, id string, tokenHash []byte) (time.Time, bool) {
+	expires, err := h.store.DownloadTokenExpiry(r.Context(), id, tokenHash)
 	if err != nil {
-		internalError(w, h.log, "check download token", err)
-		return false
+		h.lookupError(w, r, "check download token", err)
+		return time.Time{}, false
 	}
-	if !valid {
+	if !h.now().Before(expires) {
 		notFound(w, r)
+		return time.Time{}, false
 	}
-	return valid
+	return expires, true
 }
 
 // transfer is a content download in progress. Its writes have transferGrace
@@ -523,13 +537,18 @@ type transfer struct {
 	stop  time.Time
 	moved int           // bytes written since the deadline was extended
 	done  chan struct{} // closed when the handler returns
+	// revoked reports whether the token was taken back; checked is the last
+	// time it was asked.
+	revoked func() bool
+	checked time.Time
 
 	mu sync.Mutex
 	rc *http.ResponseController // nil once the transfer has ended or returned
 }
 
 func newTransfer(w http.ResponseWriter) *transfer {
-	t := &transfer{w: w, stop: time.Now().Add(maxTransferTime), done: make(chan struct{}),
+	now := time.Now()
+	t := &transfer{w: w, stop: now.Add(maxTransferTime), done: make(chan struct{}), checked: now,
 		rc: http.NewResponseController(w)}
 	// The server's read timeout would cancel the request while it writes.
 	_ = t.rc.SetReadDeadline(t.stop)
@@ -541,10 +560,18 @@ func (t *transfer) Write(p []byte) (int, error) {
 	n, err := t.w.Write(p)
 	if t.moved += n; t.moved >= progressBytes {
 		t.moved = 0
+		if now := time.Now(); now.Sub(t.checked) >= tokenCheckEvery {
+			t.checked = now
+			if t.revoked() {
+				return n, errRevoked
+			}
+		}
 		t.extend()
 	}
 	return n, err
 }
+
+var errRevoked = errors.New("the download token was taken back")
 
 // extend gives the writes transferGrace more, unless the transfer has ended.
 func (t *transfer) extend() {
@@ -594,6 +621,7 @@ func (h *files) burn(ctx context.Context, id string, now time.Time) {
 	if !deleted {
 		return
 	}
+	h.audit.Record(ctx, audit.FileUsedUp, id, audit.Client{})
 	if err := h.blobs.Delete(ctx, id); err != nil {
 		h.log.Error("delete burned content", "id", id, "err", err)
 	}

@@ -27,12 +27,18 @@ import (
 // operate runs a command over dir and returns what it prints to each stream.
 func operate(t *testing.T, dir string, args ...string) (out, notes string, err error) {
 	t.Helper()
+	return operateWith(t, dir, "", args...)
+}
+
+// operateWith is operate with something typed when the command asks.
+func operateWith(t *testing.T, dir, typed string, args ...string) (out, notes string, err error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := vaultdCommand(ctx, dir, "share.example", args...)
 	cmd.Env = append(cmd.Env, "VAULT_LISTEN_ADDR=")
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(typed), &stdout, &stderr
 	err = cmd.Run()
 	return stdout.String(), stderr.String(), err
 }
@@ -42,6 +48,7 @@ func TestUnknownCommandsListTheCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"serve"}, {"-version"}, {""}, {"invite", "-days", "3"}, {"invite", "alice"}, {"invite", "-expires", "3d"},
 		{"accounts", "alice"}, {"remove"}, {"remove", "alice", "bob"}, {"remove", "-yes", "alice"}, {"expire-links", "now"},
+		{"show", "a", "b"}, {"delete", "a", "b"},
 	} {
 		out, notes, err := operate(t, dir, args...)
 		if err == nil || out != "" || !strings.Contains(notes, "vaultd invite [-expires 72h]") || !strings.Contains(notes, "vaultd remove NAME") {
@@ -66,7 +73,7 @@ func TestHelpNeedsNoDatabase(t *testing.T) {
 
 func TestCommandsMakeNoDatabase(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "wrong")
-	for _, args := range [][]string{{"invite"}, {"accounts"}, {"remove", "alice"}, {"expire-links"}} {
+	for _, args := range [][]string{{"invite"}, {"accounts"}, {"remove", "alice"}, {"expire-links"}, {"show", testID}, {"delete", testID}} {
 		_, notes, err := operate(t, dir, args...)
 		if err == nil || !strings.Contains(notes, "no database in "+dir) || !strings.Contains(notes, "VAULT_DATA_DIR") {
 			t.Errorf("%q in a wrong directory: %v %q", args, err, notes)
@@ -265,6 +272,65 @@ func call(t *testing.T, addr, method, path, bearer, body string, cookies []*http
 	return resp
 }
 
+// linkClient shares and downloads as the page does.
+type linkClient struct {
+	t    *testing.T
+	addr string
+}
+
+// linkAuth is the auth key of its files, 32 zero bytes.
+var linkAuth = strings.Repeat("A", 43)
+
+func (c linkClient) create(downloads int, cookies []*http.Cookie) (id, owner string) {
+	c.t.Helper()
+	var file struct {
+		ID    string `json:"id"`
+		Owner string `json:"owner_token"`
+	}
+	body := fmt.Sprintf(`{"size":64,"meta":%q,"auth_key":%q,"expires_in":3600,"max_downloads":%d}`, strings.Repeat("A", 80), linkAuth, downloads)
+	if r := call(c.t, c.addr, http.MethodPost, "/files", "", body, cookies, &file); r.StatusCode != http.StatusCreated {
+		c.t.Fatalf("create: %d", r.StatusCode)
+	}
+	return file.ID, file.Owner
+}
+
+func (c linkClient) share(downloads int, cookies ...*http.Cookie) string {
+	c.t.Helper()
+	id, owner := c.create(downloads, cookies)
+	if r := call(c.t, c.addr, http.MethodPut, "/files/"+id+"/content", owner, strings.Repeat("x", 64), nil, nil); r.StatusCode != http.StatusNoContent {
+		c.t.Fatalf("upload: %d", r.StatusCode)
+	}
+	return id
+}
+
+// grant asks for a download and returns its token or "".
+func (c linkClient) grant(id string) string {
+	c.t.Helper()
+	var meta struct {
+		Challenge string `json:"challenge"`
+	}
+	if r := call(c.t, c.addr, http.MethodGet, "/files/"+id+"/meta", "", "", nil, &meta); r.StatusCode != http.StatusOK {
+		return ""
+	}
+	challenge, err := base64.RawURLEncoding.DecodeString(meta.Challenge)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, make([]byte, 32))
+	mac.Write(challenge)
+	var granted struct {
+		Token string `json:"token"`
+	}
+	call(c.t, c.addr, http.MethodPost, "/files/"+id+"/download", "", fmt.Sprintf(`{"challenge":%q,"signature":%q}`,
+		meta.Challenge, base64.RawURLEncoding.EncodeToString(mac.Sum(nil))), nil, &granted)
+	return granted.Token
+}
+
+func (c linkClient) content(method, id, token string) int {
+	c.t.Helper()
+	return call(c.t, c.addr, method, "/files/"+id+"/content?token="+token, "", "", nil, nil).StatusCode
+}
+
 // A backup knows nothing of the links burned after it. In the restored
 // directory the command ends those, the live ones and the downloads granted,
 // and leaves accounts and sessions alone (F76).
@@ -279,60 +345,20 @@ func TestExpireLinksInARestoredBackup(t *testing.T) {
 		_ = server.Wait()
 	}
 	auth := strings.Repeat("A", 43)
-	key := make([]byte, 32) // what auth decodes to
 	signup := fmt.Sprintf(`{"username":"alice","salt":%q,"auth":%q,"sealed_key":%q}`, strings.Repeat("A", 22), auth, strings.Repeat("A", 80))
 	alice := call(t, addr, http.MethodPost, "/account", "", signup, nil, nil)
 	if alice.StatusCode != http.StatusCreated {
 		t.Fatalf("sign-up: %d", alice.StatusCode)
 	}
 
-	share := func(downloads int) string {
-		t.Helper()
-		var file struct {
-			ID    string `json:"id"`
-			Owner string `json:"owner_token"`
-		}
-		create := fmt.Sprintf(`{"size":64,"meta":%q,"auth_key":%q,"expires_in":3600,"max_downloads":%d}`, strings.Repeat("A", 80), auth, downloads)
-		call(t, addr, http.MethodPost, "/files", "", create, nil, &file)
-		if r := call(t, addr, http.MethodPut, "/files/"+file.ID+"/content", file.Owner, strings.Repeat("x", 64), nil, nil); r.StatusCode != http.StatusNoContent {
-			t.Fatalf("upload: %d", r.StatusCode)
-		}
-		return file.ID
-	}
-	// grant asks for a download as the page does, and returns its token or "".
-	grant := func(id string) string {
-		t.Helper()
-		var meta struct {
-			Challenge string `json:"challenge"`
-		}
-		if r := call(t, addr, http.MethodGet, "/files/"+id+"/meta", "", "", nil, &meta); r.StatusCode != http.StatusOK {
-			return ""
-		}
-		challenge, err := base64.RawURLEncoding.DecodeString(meta.Challenge)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mac := hmac.New(sha256.New, key)
-		mac.Write(challenge)
-		var granted struct {
-			Token string `json:"token"`
-		}
-		call(t, addr, http.MethodPost, "/files/"+id+"/download", "", fmt.Sprintf(`{"challenge":%q,"signature":%q}`,
-			meta.Challenge, base64.RawURLEncoding.EncodeToString(mac.Sum(nil))), nil, &granted)
-		return granted.Token
-	}
-	content := func(method, id, token string) int {
-		t.Helper()
-		return call(t, addr, method, "/files/"+id+"/content?token="+token, "", "", nil, nil).StatusCode
-	}
-
-	burned, live, begun := share(1), share(5), share(1)
-	open := map[string]string{live: grant(live), begun: grant(begun)}
+	links := linkClient{t, addr}
+	burned, live, begun := links.share(1), links.share(5), links.share(1)
+	open := map[string]string{live: links.grant(live), begun: links.grant(begun)}
 	_, notes, err := operate(t, dir, "expire-links")
 	if err == nil || !strings.Contains(notes, "another vaultd runs over the data directory "+dir+"; stop it first") {
 		t.Errorf("beside a running server: %v %q", err, notes)
 	}
-	if status := content(http.MethodGet, live, open[live]); status != http.StatusOK {
+	if status := links.content(http.MethodGet, live, open[live]); status != http.StatusOK {
 		t.Errorf("the refused command ended a download: %d", status)
 	}
 
@@ -341,8 +367,8 @@ func TestExpireLinksInARestoredBackup(t *testing.T) {
 	if err := os.CopyFS(backup, os.DirFS(dir)); err != nil {
 		t.Fatal(err)
 	}
-	server, addr = startVaultd(t, dir)
-	if status := content(http.MethodDelete, burned, grant(burned)); status != http.StatusNoContent || grant(burned) != "" {
+	server, links.addr = startVaultd(t, dir)
+	if status := links.content(http.MethodDelete, burned, links.grant(burned)); status != http.StatusNoContent || links.grant(burned) != "" {
 		t.Fatalf("the link is not burned: %d", status)
 	}
 	stop()
@@ -360,21 +386,21 @@ func TestExpireLinksInARestoredBackup(t *testing.T) {
 	if err != nil || out != "Links expired: 3. No link shared before now opens any more.\n" {
 		t.Errorf("expire-links: %v, printed %q and %q", err, out, notes)
 	}
-	server, addr = startVaultd(t, backup)
+	server, links.addr = startVaultd(t, backup)
 	for name, id := range map[string]string{"burned": burned, "live": live, "begun": begun} {
-		if grant(id) != "" {
+		if links.grant(id) != "" {
 			t.Errorf("the %s link gives a download after the restore", name)
 		}
 	}
 	for id, token := range open {
-		if status := content(http.MethodGet, id, token); status != http.StatusNotFound {
+		if status := links.content(http.MethodGet, id, token); status != http.StatusNotFound {
 			t.Errorf("a download granted before the restore goes on: %d", status)
 		}
 	}
-	if r := call(t, addr, http.MethodGet, "/session", "", "", alice.Cookies(), nil); r.StatusCode != http.StatusOK {
+	if r := call(t, links.addr, http.MethodGet, "/session", "", "", alice.Cookies(), nil); r.StatusCode != http.StatusOK {
 		t.Errorf("alice's session: %d", r.StatusCode)
 	}
-	if r := call(t, addr, http.MethodPost, "/session", "", fmt.Sprintf(`{"username":"alice","auth":%q}`, auth), nil, nil); r.StatusCode != http.StatusOK {
+	if r := call(t, links.addr, http.MethodPost, "/session", "", fmt.Sprintf(`{"username":"alice","auth":%q}`, auth), nil, nil); r.StatusCode != http.StatusOK {
 		t.Errorf("alice's sign-in: %d", r.StatusCode)
 	}
 	stop()
@@ -424,6 +450,147 @@ func TestCommandsNeedNoTemporaryFile(t *testing.T) {
 	for _, args := range [][]string{{"accounts"}, {"expire-links"}, {"remove", "alice"}} {
 		if _, notes, err := operate(t, dir, args...); err != nil {
 			t.Errorf("%q: %v %s", args, err, notes)
+		}
+	}
+}
+
+const testID, testKey = "-AAAAAAAAAAAAAAAAAAAAA", "KKKKKKKKKKKKKKKKKKKKKK"
+
+func TestFileIDInWhatAnOperatorPastes(t *testing.T) {
+	const link = "https://share.example/f/" + testID
+	for text, wantKey := range map[string]bool{
+		testID: false, "/f/" + testID: false, link: false, link + "/": false, link + "#": false, " " + link + ".\r\n": false,
+		link + "#" + testKey: true, link + "%23" + testKey: true, "> <" + link + "#" + testKey + ">,": true, testID + "#" + testKey: true,
+	} {
+		if id, key := fileID(text); id != testID || key != wantKey {
+			t.Errorf("%q: %q, key %v", text, id, key)
+		}
+	}
+	for _, text := range []string{"", "https://share.example/", link + "A#" + testKey, "https://share.example/d/" + testID + "#x", testID[1:], "#" + testKey} {
+		if id, _ := fileID(text); id != "" {
+			t.Errorf("%q: %q, want none", text, id)
+		}
+	}
+}
+
+// An operator acts on reports: about a link in use, a used one, and one
+// nobody knows, beside a running server and with it stopped (D052).
+func TestShowAndDeleteALink(t *testing.T) {
+	t.Setenv("VAULT_SIGNUP", "closed")
+	t.Setenv("VAULT_UPLOADS", "accounts")
+	dir := t.TempDir()
+	server, addr := startVaultd(t, dir)
+	// run pastes the whole link, whose key no command may print.
+	run := func(name, id string) string {
+		t.Helper()
+		out, notes, err := operateWith(t, dir, "https://share.example/f/"+id+"#"+testKey+"\n", name)
+		if err != nil || notes != "Paste the link: " {
+			t.Fatalf("%s: %v, noted %q", name, err, notes)
+		}
+		return out
+	}
+	// The times differ from run to run, and columns with the longest cell.
+	shows := func(what, id string, want ...string) {
+		t.Helper()
+		got := regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d UTC`).ReplaceAllString(run("show", id), "TIME")
+		got = regexp.MustCompile(`  +`).ReplaceAllString(got, "  ")
+		if want := strings.Join(append([]string{"LINK  /f/" + id}, want...), "\n") + "\n"; got != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+
+	link, _, err := operate(t, dir, "invite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := strings.Cut(strings.TrimSpace(link), "#")
+	alice := call(t, addr, http.MethodPost, "/account", "", fmt.Sprintf(`{"username":"alice","salt":%q,"auth":%q,"sealed_key":%q,"invitation":%q}`,
+		strings.Repeat("A", 22), linkAuth, strings.Repeat("A", 80), token), nil, nil)
+	if alice.StatusCode != http.StatusCreated {
+		t.Fatalf("sign-up: %d", alice.StatusCode)
+	}
+	links := linkClient{t, addr}
+
+	live := links.share(3, alice.Cookies()...)
+	first, second := links.grant(live), links.grant(live)
+	if status := links.content(http.MethodDelete, live, first); status != http.StatusNoContent {
+		t.Fatalf("confirmation: %d", status)
+	}
+	record := func(opens, downloads string) []string {
+		return []string{"OPENS  " + opens, "MADE  TIME", "EXPIRES  TIME", "SIZE  64 bytes", "DOWNLOADS  " + downloads, "ACCOUNT  alice", "",
+			"TIME  made"}
+	}
+	history := []string{"TIME  uploaded", "TIME  download granted", "TIME  download granted", "TIME  download confirmed"}
+	shows("a live link", live, append(record("yes", "1 left, 1 granted and not confirmed"), history...)...)
+
+	used := links.share(1, alice.Cookies()...)
+	last := links.grant(used)
+	shows("a used link whose download is not confirmed", used,
+		append(record("no, its downloads are used up", "0 left, 1 granted and not confirmed"), history[:2]...)...)
+	links.content(http.MethodDelete, used, last)
+	shows("a used link", used, "OPENS  no, its downloads are used up", "ACCOUNT  alice", "",
+		"TIME  made", "TIME  uploaded", "TIME  download granted", "TIME  download confirmed", "TIME  encrypted file deleted")
+
+	withdrawn, owner := links.create(1, alice.Cookies())
+	shows("a link without its file", withdrawn, record("no, its file has not arrived", "1 left, 0 granted and not confirmed")...)
+	if r := call(t, addr, http.MethodDelete, "/files/"+withdrawn, owner, "", nil, nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("the sender's delete: %d", r.StatusCode)
+	}
+	shows("a link its sender deleted", withdrawn, "OPENS  no, it was deleted by its sender", "ACCOUNT  alice", "", "TIME  made", "TIME  deleted by its sender")
+
+	const cleanup = "The server deletes the encrypted file within a minute, or within a minute of its next start.\n"
+	if out, want := run("delete", live), "/f/"+live+" is deleted. Its link no longer opens. Granted downloads ended with it: 1.\n"+cleanup; out != want {
+		t.Errorf("delete printed %q, want %q", out, want)
+	}
+	if links.grant(live) != "" {
+		t.Error("the deleted link gives a download")
+	}
+	if status := links.content(http.MethodGet, live, second); status != http.StatusNotFound {
+		t.Errorf("a download granted before goes on: %d", status)
+	}
+
+	// With the server stopped, by the id and by the link as an argument.
+	stopped := links.share(1, alice.Cookies()...)
+	waiting, _ := links.create(1, alice.Cookies())
+	if err := server.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = server.Wait()
+	if out, notes, err := operate(t, dir, "delete", waiting); err != nil || notes != "" || !strings.Contains(out, "had not arrived") {
+		t.Errorf("delete by its id: %v, printed %q and %q", err, out, notes)
+	}
+	out, notes, err := operate(t, dir, "delete", "https://share.example/f/"+stopped+"#"+testKey)
+	if err != nil || !strings.HasSuffix(out, cleanup) || !strings.Contains(notes, "history now holds the key") || strings.Contains(out+notes, testKey) {
+		t.Errorf("delete by the whole link: %v, printed %q and %q", err, out, notes)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blobs", stopped)); err != nil {
+		t.Errorf("the command touched the storage: %v", err)
+	}
+	_, links.addr = startVaultd(t, dir)
+	for range 100 {
+		if _, err = os.Stat(filepath.Join(dir, "blobs", stopped)); err != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the encrypted file is still there after the start: %v", err)
+	}
+	shows("a link the operator deleted", stopped, "OPENS  no, it was deleted by the operator", "ACCOUNT  alice", "",
+		"TIME  made", "TIME  uploaded", "TIME  deleted by the operator", "TIME  encrypted file deleted")
+
+	if _, _, err := operate(t, dir, "remove", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	shows("a link of a removed account", used, "OPENS  no, its downloads are used up", "ACCOUNT  removed since", "",
+		"TIME  made", "TIME  uploaded", "TIME  download granted", "TIME  download confirmed", "TIME  encrypted file deleted")
+
+	for _, name := range []string{"show", "delete"} {
+		if out, notes, err := operate(t, dir, name, testID); err == nil || out != "" || !strings.Contains(notes, "/f/"+testID) {
+			t.Errorf("%s of a link nobody made: %v, printed %q and %q", name, err, out, notes)
+		}
+		if _, notes, err := operate(t, dir, name, "https://share.example/#"+testKey); err == nil || strings.Contains(notes, testKey) || !strings.Contains(notes, "no share link") {
+			t.Errorf("%s of no link: %v %q", name, err, notes)
 		}
 	}
 }
