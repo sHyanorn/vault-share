@@ -11,9 +11,10 @@ must leave vaultd down (F76), and one whose archive is missing or cut, whose
 image has no expire-links or whose connection drops while the archive is read
 must leave the data alone. The backup holds hundreds of shares, so that SQLite
 would want a temporary file, which the image has no place for (F77); two
-accounts own them, and both ways to end an account must work too. The operator's
-two commands for one link run here too, in the image as the manual has them
-(D052). Exits 1 when a check fails.
+accounts own them, and both ways to end an account must work too. The backup
+made while vaultd runs must restore as the other does, and hold the keys, the
+files and a sound database. The operator's two commands for one link run here
+too, in the image as the manual has them (D052). Exits 1 when a check fails.
 """
 
 import argparse
@@ -26,6 +27,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -80,6 +82,20 @@ def fill(share, owners):
         copy.seek(0)
         subprocess.run([*busybox, "cat > /data/vault.db"], stdin=copy, check=True)
     subprocess.run(["docker", "compose", "start", "vaultd"], check=True)
+
+
+def sound(share):
+    """Whether the archive holds the keys, the share's file and a database
+    without damage."""
+    # Only root may read the archive of the backup with vaultd stopped, not this one.
+    with tarfile.open(ARCHIVE) as tar, tempfile.TemporaryDirectory() as directory:
+        tar.extractall(directory, filter="data")
+        data = pathlib.Path(directory)
+        db = sqlite3.connect(data / "vault.db")
+        intact = db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        db.close()
+        return (intact and (data / "account.key").stat().st_size == (data / "audit.key").stat().st_size == 32
+                and (data / "blobs" / share.id).read_bytes() == share.content)
 
 
 def cut():
@@ -202,6 +218,14 @@ def main():
         t.ok(done.returncode == 0 and said in output and "thekey" not in output, command.partition("#")[0].strip(), output)
     t.ok(t.grant(reported).status == 404 and t.content(reported.id, begun).status == 404, "the reported link and its download have ended")
     t.ok(t.grant(kept).status == 200, "another link goes on")
+
+    subprocess.run(["docker", "run", "--rm", "-v", f"{os.getcwd()}:/backup", BUSYBOX, "rm", f"/backup/{ARCHIVE}"], check=True)
+    code = paste(block("Backup while vaultd runs"))
+    t.ok(code == 0 and healthy(1) and t.grant(kept).status == 200, "a backup while vaultd runs leaves it running", f"exit {code}")
+    t.ok(sound(kept), "and holds the keys, the files and a sound database")
+    t.ok(ARCHIVE.stat().st_mode & 0o077 == 0, "which only its owner may read")
+    t.ok(paste(restore) == 0 and healthy(30), "the same restore takes it")
+    t.ok(t.grant(kept).status == 404 and t.ready() is not None, "with its links ended, and the server shares again")
     subprocess.run(["docker", "rm", "restore-checks-left"], check=True)
     sys.exit(1 if t.counts["FAIL"] else 0)
 

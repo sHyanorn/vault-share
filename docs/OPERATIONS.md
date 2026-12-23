@@ -53,6 +53,31 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 `VACUUM INTO` writes a consistent copy of a database in use; a plain `cp` of `vault.db` does not. The target must not exist yet. `sqlite3` needs write access to `$DATA`. `blobs/tmp` holds uploads in flight; vaultd removes what is left there after a restore.
 
+Under Compose a second image does the same, in the same order, and writes the archive that [Restore](#restore) takes:
+
+```bash
+(umask 077 && docker run --rm -i --user 65532:65532 --volumes-from "$(docker compose ps -aq vaultd | head -n 1)" \
+  python:3.14-alpine python - > vault-backup.part) <<'END' && mv vault-backup.part vault-backup.tar.gz
+import os, sqlite3, sys, tarfile
+os.umask(0o077)
+sqlite3.connect("/data/vault.db").execute("VACUUM INTO '/tmp/vault.db'")
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz", compresslevel=1) as tar:
+    tar.add("/tmp/vault.db", "./vault.db")
+    for key in "account.key", "audit.key":
+        tar.add("/data/" + key, "./" + key)
+    if os.path.isdir("/data/blobs"):
+        tar.add("/data/blobs", "./blobs", recursive=False)
+        for blob in os.scandir("/data/blobs"):
+            try:
+                if blob.is_file():
+                    tar.add(blob.path, "./blobs/" + blob.name)
+            except FileNotFoundError:
+                pass  # burned or deleted meanwhile
+END
+```
+
+A backup that fails leaves the last archive as it was. The copy of the database needs room on Docker's own disk for a moment. With S3 storage, copy the bucket after the archive is made.
+
 ## Restore
 
 Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd last, and only when every step before it succeeded: a step that fails never starts it.
@@ -73,7 +98,7 @@ docker compose up -d
 
 The first line asks the image, away from the data, whether it has `expire-links`. The block then reads the backup to its end. When the image is too old, or the backup is missing, cut short or without `vault.db`, the block stops with an error before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line the old data is gone, and a step that fails leaves vaultd stopped. Keep the backup, mend what the error names and run the whole block again. Do the same after a dropped connection or when in doubt. Start vaultd in no other way, not with `docker compose up` either: links that were burned or deleted since the backup would work again. The last line also starts Caddy, which does not run yet on a new host.
 
-A backup made while vaultd ran is a directory. Pack it for this block, as root: `(umask 077 && tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .)`
+A backup made with `sqlite3` while vaultd ran is a directory. Pack it for this block, as root: `(umask 077 && tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .)`
 
 Without Compose, stop vaultd. Empty `$DATA` only once `tar -tzf vault-backup.tar.gz ./vault.db` prints that name and no error. Then, as the user vaultd runs as and with its settings:
 
@@ -145,6 +170,7 @@ With the server stopped, put `docker compose run --rm vaultd` in place of `docke
 - **Remove.** It asks nothing. The account's sessions end at once, none of its links opens any more, and cleanup deletes its files within a minute. Three things take longer. A file with a download that was granted and never confirmed stays on the disk for up to 3 hours and 5 minutes after the grant, and until then whoever holds that download's token fetches the ciphertext as often as they like. An upload that is running goes on to its end, at most 3 hours, and is then refused and deleted. A file whose content never arrived holds its part of the quota for up to an hour after its create. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
 - **Limits.** An address can sign up five times an hour, refused attempts included. Each invitation has these five for itself, so colleagues behind one address do not wait for each other.
 - **What each may upload.** With `VAULT_UPLOADS=accounts`, 4 GiB a day, or one file of the largest size, for each account made with an invitation, from whatever address. Everybody else shares that much with their address: with `VAULT_UPLOADS=open` all senders, otherwise the accounts made while sign-ups were open. One of those gets a budget of its own only as a new account, made with an invitation.
+- **Wrong passwords.** Five wrong sign-ins from one address lock a name for that address for 15 minutes, and 20 from anywhere lock it for every browser that has not signed in to it before; the page says "Too many attempts", and only the time or a restart of vaultd ends it.
 
 ## A report about a link
 
@@ -177,6 +203,7 @@ When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` acc
 - 128 MiB is a fixed floor under which the database soon fails. Uploads leave 144 MiB free: see [when it fills up](#when-it-fills-up).
 - The check reads one row. It does not find damaged pages elsewhere in the database, and vaultd runs no integrity check at startup. `sqlite3 vault.db "PRAGMA integrity_check"` on a backup does.
 - Compose defines no health check for the vaultd container; probe `/healthz` from outside.
+- vaultd goes by the host's clock: when that jumps ahead, the shares whose time then seems over are deleted within a minute, for good, so keep the host's time synchronised.
 - Probe it by the server's name. By address, or by any other name, Caddy answers 421 on both ports, whether vaultd runs or not. Up to v1.1.0 it answered an empty 200 over HTTPS and redirected HTTP there, so a monitor or load balancer set up by address never noticed an outage.
 
 ## When it fills up
