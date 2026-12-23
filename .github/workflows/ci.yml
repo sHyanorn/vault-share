@@ -128,6 +128,19 @@ jobs:
         run: |
           .venv/bin/python crosscheck/crosscheck.py generate python.json
           node web/scripts/crosscheck.ts check python.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      # The requests of docs/SPEC.md, section 7, by a client written from it.
+      - name: A client written from the specification shares and downloads
+        run: |
+          (cd server && go build -o "$RUNNER_TEMP/vaultd" ./cmd/vaultd)
+          mkdir "$RUNNER_TEMP/data"
+          VAULT_LISTEN_ADDR=127.0.0.1:8080 VAULT_BASE_URL=http://localhost:8080 VAULT_UPLOADS=accounts \
+            VAULT_DATA_DIR="$RUNNER_TEMP/data" "$RUNNER_TEMP/vaultd" &
+          curl --silent --fail --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz > /dev/null
+          .venv/bin/python crosscheck/client.py http://localhost:8080
       - name: The fixed vectors are what Python writes
         run: .venv/bin/python crosscheck/crosscheck.py check-vectors testdata/share_format_test.json
   # The client must build byte for byte the same in the Dockerfile's image

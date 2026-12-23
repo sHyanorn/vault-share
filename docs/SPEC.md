@@ -75,7 +75,7 @@ The exact formats are in D012 and D019.
 
 - Keys: `HKDF-SHA256(secret, salt = "", info, 32 bytes)` with info `vault-share/file`, `vault-share/meta` and `vault-share/auth`
 - Content: the record format of RFC 8188 with a 256-bit key. Header `salt(16) | rs(4, always 65536) | idlen(1, always 0)`; each record is AES-256-GCM over `data | delimiter | padding`, the delimiter `0x01`, or `0x02` in the last record
-- Nonces: per file, a content key and a 12-byte nonce base come from HKDF over `fileKey` and the random header salt; record `i` uses the nonce base XOR `i`, so no nonce repeats under a key
+- Nonces: per file, the content key is `HKDF-SHA256(fileKey, header salt, "Content-Encoding: aes256gcm\0", 32 bytes)` and the nonce base `HKDF-SHA256(fileKey, header salt, "Content-Encoding: nonce\0", 12 bytes)`; record `i`, from 0, uses the nonce base with `i` XORed into its last four bytes, big-endian, so no nonce repeats under a key. There is no associated data. An empty file has one record, and only the last record may be shorter than 65,536 bytes
 - Metadata: `iv(12) | AES-256-GCM(JSON {name, type, size})` under `metaKey`, with a random IV; the JSON is padded with spaces to a multiple of 1024 bytes, at most to the 4068 bytes that keep the blob within the server's 4096
 - Password: the link carries `salt(16) | iv(12) | AES-256-GCM(secret)`, 60 bytes, in place of `secret`; the key is `Argon2id(NFKC(password), salt, 64 MiB, 2 passes, 1 lane, 32 bytes)` over the password's UTF-8 bytes, the IV is random, and there is no associated data. Links wrapped before NFKC (D019) used the password as typed, so unwrapping tries NFKC first, then the password as typed, in NFC and in NFD
 
@@ -186,6 +186,50 @@ The server never sees a file's password (D019); the threat model lists how it ca
 | GET | `/healthz` | Health check: 200 while the database, the blob store and the free space on the data volume pass, 503 otherwise (D033) |
 
 All errors use the format `{"error":{"code":"...","message":"..."}}`. Nonexistent files, expired files and wrong tokens all return the same 404, so file existence is not revealed.
+
+### Requests of a client
+
+What a client needs to upload, open and download. Binary values are base64url without padding, times are Unix seconds, and a JSON body holds the fields named here and no others. Keys and formats are in section 4.
+
+1. **Create.** `POST /api/v1/files`
+
+   | Field | Value |
+   |---|---|
+   | `size` | Bytes of ciphertext: 21 for the header, then the file's bytes and 17 for each record, of which there is at least one |
+   | `meta` | The encrypted metadata, 28 to 4096 bytes |
+   | `auth_key` | `authKey`, 32 bytes |
+   | `expires_in` | 3600, 86400 or 604800 seconds |
+   | `max_downloads` | 1 to 100 |
+
+   201 with `id`, `owner_token` (the delete token), `upload_url` (a path) and `expires_at`.
+2. **Upload.** `PUT` the ciphertext, exactly `size` bytes, to `upload_url` with `Authorization: Bearer {owner_token}`. It starts within an hour of the create. 204.
+3. **Open.** `GET /api/v1/files/{id}/meta`: 200 with `meta`, `size`, `downloads_left`, `expires_at` and `challenge`, 32 bytes that hold for 2 minutes.
+4. **Ask for a download.** `POST /api/v1/files/{id}/download` with `challenge` as it came and `signature`, the HMAC-SHA256 of its 32 bytes under `authKey`: 200 with `token` and `downloads_left`. This takes the download from the count.
+5. **Fetch.** `GET /api/v1/files/{id}/content?token={token}`: 200 with the ciphertext, or 206 from byte N on with `Range: bytes=N-`. The token holds for 3 hours and 5 minutes, one transfer at a time.
+6. **Confirm** once the last record has decrypted. `DELETE /api/v1/files/{id}/content?token={token}`: 204. Without it the file stays until the token expires.
+7. **Delete.** `DELETE /api/v1/files/{id}` with `Authorization: Bearer {owner_token}`: 204. Downloads that run end within a minute.
+
+Where `GET /api/v1/session` says `"uploads":"accounts"`, the create needs a session. `POST /api/v1/account/salt` with `username` answers `salt`. With `master = Argon2id(NFKC(password), salt, 64 MiB, 2 passes, 1 lane, 32 bytes)`, `POST /api/v1/session` with `username` and `auth`, the `HKDF-SHA256(master, "", "vault-share/account-auth", 32 bytes)`, sets the cookie `__Host-vault_session`, which the create sends back. An account with a second step gets `second_step` and a `ticket` in place of the cookie; `POST /api/v1/session/totp` with `ticket` and `code` then sets it.
+
+Errors by status and `code`:
+
+| Answer | Meaning |
+|---|---|
+| 400 `invalid_request` | A field, or the length of the content, is wrong |
+| 400 `too_large` | `size` is above `max_file_bytes` of `GET /api/v1/session` |
+| 400 `stalled`, `time_limit`, `expired` | The upload was cut off: less than 64 KiB in a minute, longer than 3 hours, or past the share's expiry |
+| 401 `unauthenticated` | The create needs a session |
+| 401 `login_failed` | Wrong username or password |
+| 403 `cross_origin`, 421 `misdirected` | Sent by a page of another site, or to another host name than the server's |
+| 404 `not_found` | No such file, or it expired, is used up or deleted, or a signature or token is wrong |
+| 409 `conflict` | The content is there already, or an upload of it runs |
+| 416 `invalid_range` | N is not below the size |
+| 429 `rate_limited` | A limit of the client's address; `Retry-After` has the seconds |
+| 429 `account_budget` | The account's storage budget is used up (D053); `Retry-After` has the seconds |
+| 429 `locked` | Too many wrong sign-ins (D027) |
+| 503 `capacity` | The quota or the disk is full |
+| 503 `storage_unavailable` | The blob store does not answer. In step 4 no download was taken (D054) |
+| 500 `internal`, 503 `busy` | Try again later |
 
 ## 8. Security Controls
 
