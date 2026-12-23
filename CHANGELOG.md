@@ -2,7 +2,7 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
-## [1.2.1] - DATE
+## [1.2.1] - 2026-12-23
 
 An account can be ended and a backup restored whatever the number of files. Under Compose, which runs the image read-only, both failed from about 40 files on. The web client, the API, the share format and the stored schema are unchanged.
 
@@ -50,12 +50,12 @@ docker compose run --rm -e SQLITE_TMPDIR=/data vaultd expire-links &&
 
 ### Security
 
-- **F77.** An account with about 40 files or more could not be ended, neither by the operator nor by its owner, so a stranger's session and links went on. docs/security/FINDINGS.md has the details (1281512).
+- **F77.** An account with about 40 files or more could not be ended, neither by the operator nor by its owner, so a stranger's session and links went on. docs/security/FINDINGS.md has the details (7e8b6be).
 
 ### Operators
 
-- SQLite keeps its temporary files in memory. Ending an account or the links of a restored database takes about 3 KiB of memory for each file, for one to three seconds: 44 MiB in all with 10,000 files, 295 MiB with 100,000 (1281512; D051).
-- A restore needs v1.2.1 or later. docs/OPERATIONS.md says what to do when a step fails after the old data is gone (9eef2e8).
+- SQLite keeps its temporary files in memory. Ending an account or the links of a restored database takes about 3 KiB of memory for each file, for one to three seconds: 44 MiB in all with 10,000 files, 295 MiB with 100,000 (7e8b6be; D051).
+- A restore needs v1.2.1 or later. docs/OPERATIONS.md says what to do when a step fails after the old data is gone (8805e4f).
 
 ### Client manifest
 
