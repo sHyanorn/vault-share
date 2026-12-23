@@ -44,6 +44,28 @@ describe('share link', () => {
     expect(parseLocation('/f/' + id + '/', '#' + secret)).not.toBeNull()
   })
 
+  // As a browser hands over the end of a link that stood in a text.
+  it('takes marks after the key for the text around the link', () => {
+    const secret = generateSecret()
+    const key = toBase64Url(secret)
+    const hash = (after: string) =>
+      new URL(`https://share.example/f/${id}#${key}${after}`).hash
+    for (const after of '. , ; : ! ? ) ] } > " \' * » « ” “ ’ … ). 。 ， 、 ！ ？ ） 」 』 】 》'.split(
+      ' ',
+    ))
+      expect(
+        parseLocation('/f/' + id, hash(after))?.secret,
+        `key${after}`,
+      ).toEqual(secret)
+    for (const after of ['A', '-', '_', '.A', '(', '.%', '%41', '.com', ' x'])
+      expect(parseLocation('/f/' + id, hash(after)), `key${after}`).toBeNull()
+    // A mark does not make up for a character that is missing.
+    expect(parseLocation('/f/' + id, `#${key.slice(1)}.`)).toBeNull()
+    expect(
+      parseLocation('/f/' + id, `#${key.slice(0, 9)}.${key.slice(9)}`),
+    ).toBeNull()
+  })
+
   it('recognises download paths', () => {
     expect(isDownloadPath('/f/' + id)).toBe(true)
     expect(isDownloadPath('/')).toBe(false)
@@ -62,9 +84,11 @@ describe('password-protected link', () => {
       secret.every((byte, j) => fragment[i + j] === byte),
     )
     expect(at).toBe(-1)
-    const parsed = parseLocation(link.pathname, link.hash)
-    expect(parsed?.wrapped).toEqual(wrapped)
-    expect(parsed?.secret).toBeUndefined()
+    for (const hash of [link.hash, link.hash + ').']) {
+      const parsed = parseLocation(link.pathname, hash)
+      expect(parsed?.wrapped).toEqual(wrapped)
+      expect(parsed?.secret).toBeUndefined()
+    }
   }, 30_000)
 })
 
@@ -74,6 +98,10 @@ describe('delete link', () => {
     const link = new URL(buildDeleteLink('https://share.example', id, token))
     expect(link.pathname).toBe('/d/' + id)
     expect(parseDeleteLocation(link.pathname, link.hash)).toEqual({
+      id,
+      ownerToken: token,
+    })
+    expect(parseDeleteLocation(link.pathname, link.hash + '.')).toEqual({
       id,
       ownerToken: token,
     })

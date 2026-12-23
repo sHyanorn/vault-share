@@ -17,6 +17,24 @@ const downloadPath = /^\/f\/([A-Za-z0-9_-]{22})\/?$/
 const deletePath = /^\/d\/([A-Za-z0-9_-]{22})\/?$/
 const ownerTokenPattern = /^[A-Za-z0-9_-]{43}$/
 
+// What the text around a link leaves on its end: punctuation, closing brackets
+// and quotation marks.
+const marks = /^[\p{Po}\p{Pe}\p{Pi}\p{Pf}>]*$/u
+
+/**
+ * What a link carries after its #, without the marks behind it (D055). None of
+ * them can belong to a key or a token, which are base64url. Anything else that
+ * follows makes the link unusable, so that nothing wrong passes for a key.
+ */
+export function fragmentValue(hash: string): string {
+  const [, value, rest] = /^#?([A-Za-z0-9_-]*)(.*)$/s.exec(hash)!
+  try {
+    return marks.test(decodeURIComponent(rest!)) ? value! : ''
+  } catch {
+    return ''
+  }
+}
+
 export function buildLink(origin: string, id: string, key: Uint8Array): string {
   return `${origin}/f/${id}#${toBase64Url(key)}`
 }
@@ -30,7 +48,7 @@ export function parseLocation(
   if (!id) return null
   let key: Uint8Array<ArrayBuffer>
   try {
-    key = fromBase64Url(hash.replace(/^#/, ''))
+    key = fromBase64Url(fragmentValue(hash))
   } catch {
     return null
   }
@@ -57,7 +75,7 @@ export function parseDeleteLocation(
   hash: string,
 ): { id: string; ownerToken: string } | null {
   const id = deletePath.exec(pathname)?.[1]
-  const ownerToken = hash.replace(/^#/, '')
+  const ownerToken = fragmentValue(hash)
   if (!id || !ownerTokenPattern.test(ownerToken)) return null
   return { id, ownerToken }
 }

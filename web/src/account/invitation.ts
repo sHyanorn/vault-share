@@ -2,11 +2,13 @@
 // The token leaves the address before the page is drawn and is kept in memory
 // only, so a page loaded again needs the link again.
 
+import { fragmentValue } from '../share/link.ts'
+
 let token = ''
 
 export function takeInvitation(): void {
   if (window.location.pathname !== '/invite') return
-  token = window.location.hash.slice(1)
+  token = fragmentValue(window.location.hash)
   window.history.replaceState(null, '', '/invite')
 }
 

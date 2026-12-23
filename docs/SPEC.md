@@ -18,7 +18,7 @@ A zero-knowledge, end-to-end encrypted file sharing service: files are encrypted
 ### Must have
 
 - Anonymous upload: choose a file, encrypt it in the browser, upload the ciphertext, get a share link
-- Share link format: `https://host/f/{fileId}#{key}`; the browser never sends the key after `#` to the server
+- Share link format: `https://host/f/{fileId}#{key}`; the browser never sends the key after `#` to the server. The key is 22 characters of base64url, or 80 with a password; a reader drops punctuation, closing brackets and quotation marks that follow it, and refuses a link where anything else does (D055)
 - Set an expiry time (1 hour, 1 day, 7 days) and a maximum download count (1 to 100)
 - Burn after reading: the ciphertext is deleted as soon as the recipient's browser confirms that the last permitted download arrived whole, or once its token expires if that download is never confirmed
 - Optional password protection: the password derives a wrapping key in the browser, so the server never sees it either
