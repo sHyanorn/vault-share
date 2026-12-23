@@ -276,6 +276,8 @@ type memS3 struct {
 	objects map[string][]byte
 	ranges  []string
 	sent    int
+	// broken makes every answer a 500.
+	broken bool
 }
 
 func (m *memS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +285,9 @@ func (m *memS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer m.mu.Unlock()
 	key := r.URL.Path
 	switch {
+	case m.broken:
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusInternalServerError)
 	case r.Method == http.MethodHead, r.URL.Query().Has("versioning"):
 		// The bucket is there, without versioning.
 	case r.Method == http.MethodPut:
@@ -304,30 +309,89 @@ func (m *memS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.ranges = append(m.ranges, r.Header.Get("Range"))
-		from := 0
-		if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil {
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(data)-1, len(data)))
+		from, to := 0, len(data)-1
+		if n, _ := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &from, &to); n > 0 {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, len(data)))
 			w.WriteHeader(http.StatusPartialContent)
 		}
-		n, _ := w.Write(data[from:])
+		n, _ := w.Write(data[from : to+1])
 		m.sent += n
+	}
+}
+
+func newS3Env(t *testing.T) (*env, *memS3) {
+	t.Helper()
+	fake := &memS3{objects: map[string][]byte{}}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	s3, err := blob.NewS3(context.Background(), blob.S3Config{Endpoint: srv.URL, Region: "us-east-1", Bucket: "vault",
+		AccessKeyID: "k", SecretAccessKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newEnvWith(t, func(o *Options) { o.Blobs = s3 }), fake
+}
+
+// While the storage fails, nobody loses a download to it, and everybody is
+// told that it is the storage (D054).
+func TestAStorageThatFailsCostsNoDownload(t *testing.T) {
+	e, fake := newS3Env(t)
+	sh, waiting := e.shared(1000, 1, 3600), e.create(1000, 1, 3600)
+	set := func(change func()) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		change()
+	}
+	refused := func(what, method, path string, body any, owner string) {
+		t.Helper()
+		status, answer := e.request(method, path, body, map[string]string{"Authorization": "Bearer " + owner}, nil)
+		if status != http.StatusServiceUnavailable || errorCode(answer) != "storage_unavailable" {
+			t.Errorf("%s: %d %s, want 503 storage_unavailable", what, status, answer)
+		}
+	}
+	set(func() { fake.broken = true })
+	m, _ := e.meta(sh.id)
+	refused("download", http.MethodPost, "/api/v1/files/"+sh.id+"/download", downloadRequest{m.Challenge, sign(sh.authKey, m.Challenge)}, "")
+	refused("create", http.MethodPost, "/api/v1/files", validCreate(1000), "")
+	refused("upload", http.MethodPut, "/api/v1/files/"+waiting.id+"/content", waiting.content, waiting.owner)
+	refused("delete", http.MethodDelete, "/api/v1/files/"+sh.id, nil, sh.owner)
+	set(func() { fake.broken = false })
+
+	if status := e.upload(waiting, waiting.owner, waiting.content); status != http.StatusNoContent {
+		t.Errorf("the same upload once the storage is back: %d", status)
+	}
+	dl, status := e.token(sh)
+	if status != http.StatusOK || dl.DownloadsLeft != 0 {
+		t.Fatalf("the one download once the storage is back: %d", status)
+	}
+	if status, body, _ := e.content(sh.id, dl.Token); status != http.StatusOK || !bytes.Equal(body, sh.content) {
+		t.Errorf("content: %d, %d bytes", status, len(body))
+	}
+
+	// Content that the storage says it does not have is gone, and is still
+	// not worth a download.
+	set(func() { clear(fake.objects) })
+	if _, status := e.token(waiting); status != http.StatusNotFound {
+		t.Errorf("download of lost content: %d", status)
+	}
+	if m, _ := e.meta(waiting.id); m.DownloadsLeft != 1 {
+		t.Errorf("%d downloads left after a refused one, want 1", m.DownloadsLeft)
 	}
 }
 
 // A resumption reads the content from S3 at its offset, so a large one does
 // not first read and drop what the client has, while its deadline runs.
 func TestResumptionReadsS3FromItsOffset(t *testing.T) {
-	fake := &memS3{objects: map[string][]byte{}}
-	srv := httptest.NewServer(fake)
-	defer srv.Close()
-	s3, err := blob.NewS3(context.Background(), blob.S3Config{Endpoint: srv.URL, Region: "us-east-1", Bucket: "vault",
-		AccessKeyID: "k", SecretAccessKey: "s", PathStyle: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := newEnvWith(t, func(o *Options) { o.Blobs = s3 })
+	e, fake := newS3Env(t)
 	sh := e.shared(maxTestFileBytes, 1, 3600)
 	dl, _ := e.token(sh)
+	fake.mu.Lock()
+	// The question before the grant costs one byte (D054).
+	if fake.sent != 1 {
+		t.Errorf("S3 sent %d bytes for a grant, want 1", fake.sent)
+	}
+	fake.ranges, fake.sent = nil, 0
+	fake.mu.Unlock()
 	from := maxTestFileBytes - progressBytes
 	status, rest, _ := e.contentFrom(sh.id, dl.Token, from)
 	if status != http.StatusPartialContent || !bytes.Equal(rest, sh.content[from:]) {

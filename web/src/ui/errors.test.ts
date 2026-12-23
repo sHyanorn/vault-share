@@ -20,6 +20,20 @@ describe('describeError', () => {
     )
   })
 
+  it('says that the storage is out of reach, and what that cost', () => {
+    const down = new ApiError(503, 'storage_unavailable')
+    expect(describeError(down, 'upload')).toBe(
+      'The server cannot reach its storage right now. Nothing was shared. Try again later.',
+    )
+    for (const task of ['download', 'stream'] as const)
+      expect(describeError(down, task)).toBe(
+        'The server cannot reach its storage right now. This try did not count as a download. Try again later.',
+      )
+    expect(describeError(down, 'delete')).toBe(
+      'The server cannot reach its storage right now. Try again later.',
+    )
+  })
+
   it('says whose budget is used up', () => {
     expect(
       describeError(new ApiError(429, 'account_budget', 14_400), 'upload'),

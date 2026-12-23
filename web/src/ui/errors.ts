@@ -10,6 +10,7 @@ import { UnreadableFileError, isDamage } from '../share/share.ts'
 export type Task = 'account' | 'upload' | 'download' | 'stream' | 'delete'
 
 const unreachable = 'The server could not be reached.'
+const storageDown = 'The server cannot reach its storage right now.'
 const noSpace = 'There is not enough space on this device to save the file.'
 
 const byCode: Record<Task, Record<string, string>> = {
@@ -44,10 +45,17 @@ const byCode: Record<Task, Record<string, string>> = {
     expired:
       'The share expired before the upload finished. Choose a longer expiry.',
     network: unreachable,
+    storage_unavailable: `${storageDown} Nothing was shared. Try again later.`,
   },
-  download: {},
-  stream: {},
-  delete: {},
+  download: {
+    storage_unavailable: `${storageDown} This try did not count as a download. Try again later.`,
+  },
+  stream: {
+    storage_unavailable: `${storageDown} This try did not count as a download. Try again later.`,
+  },
+  delete: {
+    storage_unavailable: `${storageDown} Try again later.`,
+  },
 }
 
 /** What to tell the user when task fails with error. */

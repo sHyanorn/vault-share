@@ -76,6 +76,17 @@ func (d *Disk) Put(ctx context.Context, id string, size int64, r io.Reader) erro
 	return d.syncDir()
 }
 
+func (d *Disk) Has(_ context.Context, id string) (bool, error) {
+	if !ValidID(id) {
+		return false, ErrInvalidID
+	}
+	_, err := d.root.Lstat(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (d *Disk) Open(_ context.Context, id string, offset int64) (io.ReadCloser, error) {
 	if !ValidID(id) {
 		return nil, ErrInvalidID

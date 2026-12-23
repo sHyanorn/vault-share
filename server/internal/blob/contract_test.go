@@ -41,6 +41,9 @@ func testStore(t *testing.T, s Store) {
 			}
 			t.Errorf("Open: want ErrNotFound, got %v", err)
 		}
+		if has, err := s.Has(ctx, id); err != nil || has {
+			t.Errorf("Has = %v, %v; want false", has, err)
+		}
 	}
 	ids := func(t *testing.T) map[string]bool {
 		t.Helper()
@@ -62,6 +65,10 @@ func testStore(t *testing.T, s Store) {
 			}
 			if !bytes.Equal(read(t, id), content) {
 				t.Errorf("size %d: content differs", size)
+			}
+			// vaultd stores nothing empty, and S3 refuses a range of it.
+			if has, err := s.Has(ctx, id); size > 0 && (err != nil || !has) {
+				t.Errorf("size %d: Has = %v, %v", size, has, err)
 			}
 		}
 	})

@@ -132,6 +132,12 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	id := encoding.EncodeToString(randomBytes(idBytes))
+	// The store holds nothing under a new id. That it says so shows, before
+	// anything is reserved or sent, that it answers (D054).
+	if _, err := h.blobs.Has(ctx, id); err != nil {
+		storageDown(w, h.log, "ask the storage", err)
+		return
+	}
 	user := sessionFrom(ctx).user.ID
 	budget, charge := h.budgetOf(ctx, user), store.Charge(req.Size, len(meta))
 	if !h.spend(w, budget, charge) {
@@ -306,7 +312,7 @@ func (h *files) upload(w http.ResponseWriter, r *http.Request) {
 		storageFull(w)
 		return
 	case err != nil:
-		internalError(w, h.log, "store content", err)
+		storageDown(w, h.log, "store content", err)
 		return
 	}
 	// The content is stored; a client hanging up now must not leave the
@@ -368,7 +374,8 @@ type downloadResponse struct {
 // download verifies the signed challenge, takes one download from the count
 // and issues a token for the content, both in one transaction. The count is
 // taken here, not when the stream finishes, so parallel requests cannot take
-// more downloads than allowed (F48).
+// more downloads than allowed (F48), and only once the store has shown that
+// it has the content (D054).
 func (h *files) download(w http.ResponseWriter, r *http.Request) {
 	var req downloadRequest
 	if !decodeJSON(w, r, &req) {
@@ -403,6 +410,16 @@ func (h *files) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	try.pass(false)
+	found, err := h.blobs.Has(ctx, f.ID)
+	if err != nil {
+		storageDown(w, h.log, "ask the storage", err)
+		return
+	}
+	if !found {
+		h.log.Error("the storage has no content for a live file", "id", f.ID)
+		notFound(w, r)
+		return
+	}
 	token := randomBytes(tokenBytes)
 	// The longest transfer on top, so that one cut off at its end can still
 	// be resumed (D014).
@@ -497,7 +514,7 @@ func (h *files) content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalError(w, h.log, "open content", err)
+		storageDown(w, h.log, "open content", err)
 		return
 	}
 	defer rc.Close()
@@ -684,7 +701,7 @@ func (h *files) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.blobs.Delete(ctx, f.ID); err != nil {
-		internalError(w, h.log, "delete content", err)
+		storageDown(w, h.log, "delete content", err)
 		return
 	}
 	if err := h.store.DeleteFile(ctx, f.ID); err != nil {
@@ -770,6 +787,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // storageFull answers that the quota or the disk has no room.
 func storageFull(w http.ResponseWriter) {
 	writeError(w, http.StatusServiceUnavailable, "capacity", "storage is full, try again later")
+}
+
+// storageDown logs err and answers that the blob store failed or did not
+// answer, which passes, where a 404 would say that the file is gone.
+func storageDown(w http.ResponseWriter, log *slog.Logger, what string, err error) {
+	log.Error(what, "err", err)
+	writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "the storage does not answer, try again later")
 }
 
 func (h *files) lookupError(w http.ResponseWriter, r *http.Request, what string, err error) {

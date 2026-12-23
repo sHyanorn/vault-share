@@ -47,12 +47,14 @@ type S3Config struct {
 type S3 struct {
 	client *s3.Client
 	bucket string
+	// answerTimeout bounds how long Has, Open and Delete wait for their answer.
+	answerTimeout time.Duration
 }
 
 // NewS3 connects to the bucket and checks what the store relies on: deleted
 // objects leave no old versions, and no write replaces an existing object.
 func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
-	s := &S3{client: newS3Client(cfg, responseTimeout, writeTimeout), bucket: cfg.Bucket}
+	s := &S3{client: newS3Client(cfg, responseTimeout, writeTimeout), bucket: cfg.Bucket, answerTimeout: answerTimeout}
 	if _, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &s.bucket}); err != nil {
 		return nil, fmt.Errorf("bucket %s: %w", cfg.Bucket, err)
 	}
@@ -105,10 +107,14 @@ func (s *S3) checkConditionalWrites(ctx context.Context) error {
 // responseTimeout bounds the wait for a response once a request is sent, and
 // writeTimeout each write to the service, so a service that stops reading an
 // upload cannot hold it. Reads keep no deadline: a download waits on its
-// client, and a client that goes away cancels the request.
+// client, and a client that goes away cancels the request. The first answer to
+// a read, and the answer to a delete, moves no content while somebody waits
+// for it, so those get answerTimeout in all, retries included: enough for a
+// disk that has to spin up first.
 const (
 	responseTimeout = time.Minute
 	writeTimeout    = time.Minute
+	answerTimeout   = 10 * time.Second
 )
 
 type writeTimeoutConn struct {
@@ -268,22 +274,60 @@ func (e *exactReader) stop() {
 	e.mu.Unlock()
 }
 
+// Has asks for the first byte. The answer to a HEAD would not tell a missing
+// object from a missing bucket.
+func (s *S3) Has(ctx context.Context, id string) (bool, error) {
+	rc, err := s.get(ctx, id, aws.String("bytes=0-0"))
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, rc.Close()
+}
+
 func (s *S3) Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error) {
+	var from *string
+	if offset > 0 {
+		from = aws.String(fmt.Sprintf("bytes=%d-", offset))
+	}
+	return s.get(ctx, id, from)
+}
+
+func (s *S3) get(ctx context.Context, id string, byteRange *string) (io.ReadCloser, error) {
 	if !ValidID(id) {
 		return nil, ErrInvalidID
 	}
-	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &id}
-	if offset > 0 {
-		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
-	}
-	out, err := s.client.GetObject(ctx, in)
-	if notFound(err) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	// Not a context with a deadline, which would end the body too.
+	ctx, cancel := context.WithCancel(ctx)
+	late := time.AfterFunc(s.answerTimeout, cancel)
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &id, Range: byteRange})
+	switch {
+	case !late.Stop():
+		if err == nil {
+			_ = out.Body.Close()
+		}
+		return nil, fmt.Errorf("no answer from the service within %s", s.answerTimeout)
+	case err != nil:
+		cancel()
+		if notFound(err) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
-	return out.Body, nil
+	return object{out.Body, cancel}, nil
+}
+
+// object is the body of an answer, and ends its request when it is closed.
+type object struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (o object) Close() error {
+	defer o.cancel()
+	return o.ReadCloser.Close()
 }
 
 // Delete removes the object at once. A download already streaming still
@@ -293,6 +337,8 @@ func (s *S3) Delete(ctx context.Context, id string) error {
 	if !ValidID(id) {
 		return ErrInvalidID
 	}
+	ctx, cancel := context.WithTimeout(ctx, s.answerTimeout)
+	defer cancel()
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &id})
 	// S3 answers success for a missing key, some compatible services 404.
 	if notFound(err) {

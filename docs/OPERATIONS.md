@@ -227,6 +227,8 @@ For a real bucket, set the `VAULT_S3_*` settings in `.env`. The bucket must:
 
 vaultd checks the last two at startup and refuses to start otherwise. Its credentials need `s3:ListBucket`, `s3:GetBucketVersioning`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the bucket. Files on S3 are capped at 5 GiB, the most S3 takes in one request. Switching storage moves no files, so switch once the existing shares have expired, at most seven days after the last upload.
 
+While the bucket does not answer, `/healthz` answers 503, and new uploads and downloads are refused within 10 seconds with "The server cannot reach its storage right now". No download is counted for that, and one already granted waits and goes on by itself. An upload that was running fails after a minute at most.
+
 ## Upgrade
 
 Read the [changelog](../CHANGELOG.md) and make a backup first, unless you are here to [restore](#restore) one. Files, links and accounts stay, as long as you upgrade in the same directory. With the published images:

@@ -90,3 +90,4 @@
 - [x] Temporary files of SQLite kept in memory, with hundreds of shares in the restore checks (F77, D051)
 - [x] Commands that look up and end one link (D052)
 - [x] An upload budget for each invited account (D053)
+- [x] The storage asked before a download is counted, frozen and stopped in CI (D054)

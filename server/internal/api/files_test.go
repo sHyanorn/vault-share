@@ -855,7 +855,7 @@ func TestStorageFailureIsNotTheClientsFault(t *testing.T) {
 		status int
 		code   string
 	}{
-		{errors.New("input/output error"), http.StatusInternalServerError, "internal"},
+		{errors.New("input/output error"), http.StatusServiceUnavailable, "storage_unavailable"},
 		{&fs.PathError{Op: "write", Path: "tmp/upload", Err: syscall.ENOSPC}, http.StatusServiceUnavailable, "capacity"},
 		{&fs.PathError{Op: "write", Path: "tmp/upload", Err: syscall.EDQUOT}, http.StatusServiceUnavailable, "capacity"},
 	} {
