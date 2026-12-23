@@ -87,3 +87,4 @@
 - [x] A command that ends every link of a restored database, and the manual's restore run in CI (D050)
 - [x] Server setup in the README from the published images, run in CI
 - [x] An error for hosts that are no site, so probes by address fail (D033)
+- [x] Temporary files of SQLite kept in memory, with hundreds of shares in the restore checks (F77, D051)
