@@ -22,7 +22,7 @@ A zero-knowledge, end-to-end encrypted file sharing service: files are encrypted
 - Set an expiry time (1 hour, 1 day, 7 days) and a maximum download count (1 to 100)
 - Burn after reading: the ciphertext is deleted as soon as the recipient's browser confirms that the last permitted download arrived whole, or once its token expires if that download is never confirmed
 - Optional password protection: the password derives a wrapping key in the browser, so the server never sees it either
-- Delete token: the uploader receives a delete link to remove the file early
+- Delete token: the uploader receives a delete link, `https://host/d/{fileId}#{token}` with the token in 43 characters of base64url, to remove the file early
 - File name and type are encrypted too; the server knows only the ciphertext size
 - Scheduled background cleanup of expired files
 - Per-file size limit of 1 GiB (configurable); large files are processed as streamed chunks and never loaded into memory all at once
@@ -157,7 +157,7 @@ audit_log
   id, event, file_id, user_id, ip_hash, ua_hash, created_at   -- user_id also at a create that needs an account (D052)
 ```
 
-The server never sees a file's password (D019); the threat model lists how it can still tell that one exists. The audit log stores the client address and user agent only as keyed hashes, balancing traceability and privacy (D018). The server knows which files an account keeps and, where uploads need an account, which it made. Tokens, tickets, invitations and recovery codes are kept as SHA-256 hashes; the account password never reaches the server (D026).
+The server never sees a file's password (D019); the threat model lists how it can still tell that one exists. The audit log stores the client address and user agent only as keyed hashes, balancing traceability and privacy (D018). The server knows which files an account keeps and, where uploads need an account, which it made; the audit log keeps the second for 30 days, also when the file is gone (D052). Tokens, tickets, invitations and recovery codes are kept as SHA-256 hashes; the account password never reaches the server (D026).
 
 ## 7. API
 
@@ -273,7 +273,7 @@ The README's summary of accounts and security as of commit e8da815.
 
 ### Accounts
 
-Sharing needs no account. With one, every file you share appears under My files, with its name, its link and a delete button.
+Sharing needs no account. With one, every file you share on the web page appears under My files, with its name, its link and a delete button.
 
 - **The password stays in the browser.** Argon2id turns it into a master key, from which the browser derives the secret it signs in with and the key that seals a random account key. The server hashes that secret again with Argon2id and stores the sealed account key; neither opens anything.
 - **My files.** For each file the browser seals the share secret, the link key and the delete token under the account key, bound to the file id. The server lists these entries; only your browser opens them, and through them the names.

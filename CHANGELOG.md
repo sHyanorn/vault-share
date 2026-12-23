@@ -8,14 +8,17 @@ An operator can look up and end one link that somebody reports, and on a server 
 
 ### Upgrading from v1.2.1
 
-In the same directory, with the published images:
+**After a restore that failed, do not run these commands:** `docker compose up` would bring burned and deleted links back. Follow "After a restore that failed" in section 1.2.1 of CHANGELOG.md, which gets the new version without starting it.
+
+In every other case, in the same directory, with the published images:
 
 ```bash
+# not after a restore that failed: see above
 curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
 docker compose up -d
 ```
 
-With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay, and no setting changes. From v1.2.0 the steps are the same; read the section 1.2.1 too, which names accounts to remove again.
+With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay, and no setting changes. An upload that is running fails and must be sent again. From v1.2.0 the steps are the same; read the section 1.2.1 too, which names accounts to remove again.
 
 What behaves differently:
 
