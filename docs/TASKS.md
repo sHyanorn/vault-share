@@ -86,3 +86,4 @@
 - [x] Invitations, and commands that list and remove accounts (D049)
 - [x] A command that ends every link of a restored database, and the manual's restore run in CI (D050)
 - [x] Server setup in the README from the published images, run in CI
+- [x] An error for hosts that are no site, so probes by address fail (D033)
