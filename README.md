@@ -56,8 +56,8 @@ Open <https://localhost>. Caddy signs the certificate with its own local CA, so 
 From v1.1.0, each release publishes the vaultd and Caddy images for amd64 and arm64, and a `compose.image.yaml` that runs them, named by digest:
 
 ```bash
-mkdir vault-share && cd vault-share
-curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml
+mkdir vault-share && cd vault-share &&
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
 docker compose up -d
 ```
 
@@ -65,29 +65,31 @@ docker compose up -d
 
 ## Put it on a server
 
-You need Docker, a domain whose A record points to the server, and ports 80 and 443 open. Caddy gets the certificate itself. The bare IP address does not work.
+You need Docker, a domain whose A record points to the server, and ports 80 and 443 open. Caddy gets the certificate itself. The bare IP address does not work. With your domain in place of `share.example.com`:
 
 ```bash
-git clone https://github.com/sHyanorn/vault-share
-cd vault-share
-cat > .env <<'END'
+mkdir vault-share && cd vault-share &&
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+cat > .env <<'END' &&
 VAULT_DOMAIN=share.example.com
 VAULT_MAX_FILE_BYTES=5000000000
 VAULT_MAX_TOTAL_BYTES=40000000000
 VAULT_UPLOADS=accounts
 VAULT_SIGNUP=closed
 END
-docker compose up --build -d
+docker compose up -d &&
 docker compose exec vaultd /vaultd invite
 ```
 
 The last command prints a link that makes one account, once, within 72 hours. Open it to make yours, and run the command again for each person who may upload.
 
+To build the images yourself, put `git clone https://github.com/sHyanorn/vault-share && cd vault-share &&` in place of the first two lines. The clone's `compose.yaml` builds them.
+
 - **Who may upload.** Only those accounts; recipients need none. [Two more commands](docs/OPERATIONS.md#who-may-upload) list the accounts and remove one. Without `VAULT_UPLOADS=accounts`, anyone who finds the address can fill the disk.
 - **Sizes are in bytes.** With `2GB`, vaultd restarts in a loop, and `docker compose logs vaultd` says why. The second size is for all files together, so the disk needs that much free. One address may upload 4 GiB a day, or one file of the largest size.
-- **Upgrade.** `git pull && docker compose up --build -d` keeps files, links and accounts. Read the [changelog](CHANGELOG.md) first: it lists the steps from the last release and what changes by itself.
+- **Upgrade.** Read the [changelog](CHANGELOG.md) first. Then, in the same directory, run the `curl` line and `docker compose up -d` again, or in a clone `git pull && docker compose up --build -d`: files, links and accounts stay. The operations manual has [the way from a clone to the images](docs/OPERATIONS.md#upgrade).
 
-The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a full disk and older deployments.
+The [operations manual](docs/OPERATIONS.md) covers backups, S3 storage, a full disk, a Caddyfile of your own and older deployments.
 
 ## Develop
 

@@ -197,6 +197,34 @@ For a real bucket, set the `VAULT_S3_*` settings in `.env`. The bucket must:
 
 vaultd checks the last two at startup and refuses to start otherwise. Its credentials need `s3:ListBucket`, `s3:GetBucketVersioning`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the bucket. Files on S3 are capped at 5 GiB, the most S3 takes in one request. Switching storage moves no files, so switch once the existing shares have expired, at most seven days after the last upload.
 
+## Upgrade
+
+Read the [changelog](../CHANGELOG.md) and make a backup first. Files, links and accounts stay, as long as you upgrade in the same directory. With the published images:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+docker compose up -d
+```
+
+With a clone, `git pull && docker compose up --build -d`. A clone that stands on a release's tag gets the new one with `git fetch --tags && git checkout <tag>` in place of `git pull`.
+
+**From a clone to the images.** Run the two commands for the images in the clone's directory; `.env` stays in use. Compose names the volumes after the directory: in one with another name the server starts with empty volumes, so old links say "no longer available" while `/healthz` answers 200. The data is still in the old volumes, and the old directory finds it.
+
+## A Caddyfile of your own
+
+The Caddy image holds this repository's Caddyfile, and `compose.image.yaml` mounts no other, so changes you made in a clone's Caddyfile stop working with the images. To keep them, name the file in a `compose.override.yaml` beside `compose.yaml`, which Compose reads by itself and an upgrade leaves alone:
+
+```yaml
+services:
+  caddy:
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+```
+
+`docker compose cp caddy:/etc/caddy/Caddyfile .` copies the image's file as a start.
+
+Caddy signs certificates itself for `localhost` and for names under `.internal`, `.local` and `.home.arpa`. Any other name gets one from Let's Encrypt, which gives none for a private name such as `share.lan`: that needs a line `tls internal` above `reverse_proxy` in a Caddyfile of your own.
+
 ## Upgrading from v1.0.1
 
 [CHANGELOG.md](../CHANGELOG.md) has the steps in order, and what changes without a setting, in its section 1.1.0.
@@ -212,7 +240,9 @@ Every release is newer than this commit. A deployment built from main before 10 
 
 ## Going back to an older version
 
-v1.0.1 and v1.0.0 start on the database of this version, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
+Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since only v1.2.0 and later have `expire-links`.
+
+v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
 ## Releases
 

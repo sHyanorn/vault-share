@@ -12,12 +12,12 @@ CHANGELOG.md listed a part of these changes as 1.1.0 of 2026-12-19. That version
 
 1. **Choose a quiet moment and back up**, with vaultd stopped or running, as docs/OPERATIONS.md describes. v1.0.1 cuts off the transfers still running 10 seconds after it is told to stop, and a link whose last download is cut off is gone.
 2. **Carry your own changes over.** A Caddyfile of your own needs `read_body_idle 70s` in its `timeouts` and the new filter of `log default`; a log with an output of its own needs the same filter (F75, under Security). A compose.yaml of your own must pass `VAULT_UPLOADS` to vaultd.
-3. **Upgrade:** `git pull && docker compose up --build -d`. A clone that stands on a release's tag checks out the new tag in place of `git pull`.
+3. **Upgrade** in the same directory, since Compose names the volumes after it: `git pull && docker compose up --build -d`. A clone that stands on a release's tag runs `git fetch --tags` and checks out the new tag in place of `git pull`. docs/OPERATIONS.md, "Upgrade", has the way from a clone to the published images.
 4. **The database needs nothing from you.** At its first start vaultd adds a column, an index and a table. Files, links, accounts and sessions stay.
 5. **Look at the log:** `docker compose logs vaultd` shows `listening` once vaultd is up. The warning `the quota is larger than the disk can hold` asks you to lower `VAULT_MAX_TOTAL_BYTES` or to add space.
 6. **Decide who may upload.** To keep strangers out, set `VAULT_UPLOADS=accounts` and `VAULT_SIGNUP=closed` in `.env` and run `docker compose up -d`. If you have no account yet, `docker compose exec vaultd /vaultd invite` prints a link that makes one. Accounts that strangers made before stay: `vaultd accounts` lists them, and `vaultd remove` ends one. Downloads never need an account.
 
-**Going back.** v1.0.1 and v1.0.0 start on the upgraded database, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload again. docs/OPERATIONS.md, "Going back to an older version", says what becomes of such files.
+**Going back.** Going back in place keeps the links; restoring the backup keeps its accounts and ends every link. v1.0.1 and v1.0.0 start on the upgraded database, but know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload again. docs/OPERATIONS.md, "Going back to an older version", says what becomes of such files.
 
 ### What changes without a setting
 
