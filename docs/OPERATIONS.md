@@ -57,7 +57,7 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd last, and only when every step before it succeeded: a step that fails never starts it.
 
-A restore needs v1.2.0 or later, while the backup may be older. Where `compose.yaml` is older, first run only the `curl` line of [Upgrade](#upgrade), or in a clone `git pull && docker compose build`. Make no new backup at this point, since it would overwrite the one you restore, and run no `docker compose up`.
+A restore needs v1.2.1 or later, while the backup may be older. v1.2.0 fails at `expire-links` when the backup holds more than about 40 links, and by then the old data is gone. Where `compose.yaml` is older, first run only the `curl` line of [Upgrade](#upgrade), or in a clone `git pull && docker compose build`. Make no new backup at this point, since it would overwrite the one you restore, and run no `docker compose up`.
 
 Under Compose, on the same host or on a new one, in the directory with `compose.yaml`, `.env` and the backup:
 
@@ -71,7 +71,7 @@ docker compose run --rm vaultd expire-links &&
 docker compose up -d
 ```
 
-The first line asks the image, away from the data, whether it has `expire-links`. The block then reads the backup to its end. When the image is too old, or the backup is missing, cut short or without `vault.db`, the block stops with an error before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line, after a dropped connection, or when in doubt, run the whole block again and start vaultd in no other way, or links of the backup may work again. The last line also starts Caddy, which does not run yet on a new host.
+The first line asks the image, away from the data, whether it has `expire-links`. The block then reads the backup to its end. When the image is too old, or the backup is missing, cut short or without `vault.db`, the block stops with an error before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line the old data is gone, and a step that fails leaves vaultd stopped. Keep the backup, mend what the error names and run the whole block again. Do the same after a dropped connection or when in doubt. Start vaultd in no other way, not with `docker compose up` either: links that were burned or deleted since the backup would work again. The last line also starts Caddy, which does not run yet on a new host.
 
 A backup made while vaultd ran is a directory. Pack it for this block, as root: `(umask 077 && tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .)`
 
@@ -247,7 +247,7 @@ Every release is newer than this commit. A deployment built from main before 10 
 
 ## Going back to an older version
 
-Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since only v1.2.0 and later have `expire-links`. With the images, in the same directory:
+Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since a restore needs v1.2.1 or later. With the images, in the same directory:
 
 ```bash
 curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/download/v1.1.0/compose.image.yaml &&
@@ -256,7 +256,7 @@ docker compose up -d
 
 In a clone, `git fetch --tags && git checkout v1.1.0 && docker compose up --build -d`.
 
-v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
+v1.2.0, v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
 ## Releases
 
