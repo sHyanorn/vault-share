@@ -92,3 +92,4 @@
 - [x] An upload budget for each invited account (D053)
 - [x] The storage asked before a download is counted, frozen and stopped in CI (D054)
 - [x] Marks after a link's key ignored (D055)
+- [x] The API's requests in SPEC.md, with a client written from it in CI
