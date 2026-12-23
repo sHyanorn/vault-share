@@ -2,6 +2,41 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
+## [1.2.0] - 2026-12-23
+
+A restore from a backup no longer brings burned links back when one of its steps fails, and a probe of the server by its address no longer reads as healthy while vaultd is down. The web client, the API, the share format and the stored schema are unchanged. The new command `vaultd expire-links` makes this a minor version.
+
+### Upgrading from v1.1.0
+
+In the same directory, with the published images:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+docker compose up -d
+```
+
+With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay. A monitor that probes the server by its address must use the name from now on. A Caddyfile of your own needs the new block at its end for the same effect.
+
+**Going back.** Going back in place keeps the links; restoring the backup keeps its accounts and ends every link. v1.1.0 runs on the same database.
+
+### Security
+
+- **F76.** Under Compose the restore installed sqlite from Alpine's servers to expire the links. Where that failed, the next line started vaultd all the same, and a one-download link that had been used could be downloaded again, with nothing in the log. The commands now stop at the first step that fails and leave vaultd down. If you restored a backup under v1.1.0 and that step failed, docs/security/FINDINGS.md says how to end the links (52eeed8).
+
+### Operators
+
+- `vaultd expire-links` ends every link in a restored database and every download already granted, and says how many links that were. It needs no network and no second image, takes backups of earlier versions, and refuses while a vaultd runs on the same data. The restore in docs/OPERATIONS.md uses it, is the same on a new host and starts Caddy there too (52eeed8; D050).
+- A request for a host other than the server's name, such as its address, gets an empty 421 from Caddy on both ports, where it got an empty 200, also while vaultd was down (6ff0a85; D033).
+- The README puts a server up from the published images, with no clone and no build. docs/OPERATIONS.md has the way from a clone to the images, which keeps the data only in the same directory, and says how to keep a Caddyfile of your own beside them (b4afdc4).
+
+### Client manifest
+
+The release carries a new client-manifest.json and its attestation, as described in docs/VERIFYING.md. The client's files are those of v1.1.0.
+
+### Remaining
+
+As in 1.1.0.
+
 ## [1.1.0] - 2026-12-23
 
 A download that the network cuts off goes on where it stopped, several files or a folder go as one zip, and an operator can limit uploads to the accounts invited. The share format and every byte the crypto code produces are unchanged, and links shared with v1.0.1 keep working. An upgrade needs no change of settings, but it closes nothing by itself: anyone who reaches the server can upload until you set `VAULT_UPLOADS=accounts`.
@@ -107,6 +142,7 @@ After a button in the sign-out message is pressed and the message is replaced, n
 
 First release.
 
+[1.2.0]: https://github.com/sHyanorn/vault-share/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/sHyanorn/vault-share/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/sHyanorn/vault-share/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/sHyanorn/vault-share/releases/tag/v1.0.0
