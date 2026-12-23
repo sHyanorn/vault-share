@@ -349,7 +349,7 @@
 
 ## D048 One vaultd per data directory
 - Date: 2026-12-22
-- Decision: vaultd takes a lock on its data directory (`flock`) before anything else there and holds it until it ends. While another process holds it, the start is refused with a sentence that names the directory. No other command takes it, so `sqlite3` and a backup go on beside a running vaultd
+- Decision: vaultd takes a lock on its data directory (`flock`) before anything else there and holds it until it ends. While another process holds it, the start is refused with a sentence that names the directory. No other command but `expire-links` (D050) takes it, so `sqlite3` and a backup go on beside a running vaultd
 - Rationale: the claims on files live in memory (D025) and a start deletes partial uploads (D046), so of two servers over one directory each could delete what the other is receiving. The taken port stopped a second one only on the same address, and not one beside a container, whose port is not published
 - The lock is on the directory itself. A lock file could be deleted by mistake, and with it the lock, and would be one more file in a backup. The kernel ends the lock with the process, so a restart, a new container and a start after a kill -9 wait for nothing
 - Trade-off: a filesystem without locks gets a warning in the log and the server starts, since an upgrade must not stop an instance that runs. The lock is one host's: over a network filesystem a second host may not see it, and SQLite in WAL mode does not work there either. Two servers with a directory each over one S3 bucket are not noticed
@@ -362,3 +362,10 @@
 - Budget: a sign-up with a valid invitation spends five an hour of the invitation's own, in place of the address's (D027), so ten colleagues behind one address need not wait and one invitation cannot try more names than an address can. An invalid one is refused before any Argon2id
 - Files: where uploads need an account, the create records which account made the file, without an entry. The page keeps a file in My files at best effort (D030), and one whose request had failed outlived its account. An upload that runs while its account ends is refused at its end, and its content deleted
 - Trade-off: a used or expired invitation keeps its row, so that the page can say which it is. The transfer of a removed account may run for up to 3 hours before it is refused. A page loaded again has lost the token and asks for the link
+
+## D050 Links end in a restored database
+- Date: 2026-12-23
+- Decision: `vaultd expire-links` expires every share in the database it finds, deletes the download tokens in the same transaction and prints how many links it expired. Accounts, sessions and invitations stay as they were. The restore commands of docs/OPERATIONS.md run it before vaultd starts and are chained, so that a step that fails leaves vaultd down
+- Rationale: a backup cannot tell which links were burned or deleted after it. The step was an SQL statement in a second image that installed sqlite from the network; where that failed, the next pasted line started vaultd all the same, and burned links worked again (F76). The vaultd image is on the host already, and the command needs no network
+- It takes the lock of D048 and refuses while a server holds it, since that server would go on with the downloads it has begun. No server can use the database meanwhile, so unlike the commands of D049 it migrates it: a backup taken before an upgrade is restored under the new version. It creates no database
+- Trade-off: the operator can still leave the step out, and vaultd cannot tell a restored database from its own. Links that nobody used since the backup end too, since nothing tells them apart

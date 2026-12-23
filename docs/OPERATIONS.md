@@ -55,34 +55,33 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 ## Restore
 
-Restore into an empty data directory, with vaultd stopped, and restore all four items from the same backup. Then, before vaultd starts, expire every share in the restored database and delete its download tokens.
+Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd only when every step before it succeeded, so when one fails, vaultd stays down: mend the cause and run the block again.
+
+Under Compose, on the same host or on a new one, in the directory with `compose.yaml`, `.env` and the backup:
 
 ```bash
-# stop vaultd, empty $DATA, then one of:
-tar -xzf vault-backup.tar.gz -C "$DATA"    # a stopped backup
-cp -a "$BACKUP/." "$DATA/"                 # a running backup
-# as the user vaultd runs as:
-sqlite3 "$DATA/vault.db" "UPDATE files SET expires_at = 0; DELETE FROM download_tokens"
-# start vaultd
-```
-
-Under Compose:
-
-```bash
-docker compose stop vaultd    # on a new host: docker compose create vaultd
+docker compose create && docker compose stop vaultd &&
 docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup:ro" \
-  busybox:1.36 sh -c 'find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data'
-docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" \
-  alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
-  sh -c 'apk add --no-cache sqlite > /dev/null && sqlite3 /data/vault.db "UPDATE files SET expires_at = 0; DELETE FROM download_tokens"'
-docker compose start vaultd
+  busybox:1.36 sh -c 'find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data' &&
+docker compose run --rm vaultd expire-links &&
+docker compose up -d
 ```
 
-The files must stay readable only by the user vaultd runs as (uid 65532 in the image); `tar` and `cp -a` run as root keep owner and mode. Then check `https://<host>/healthz` and the log.
+The last line also starts Caddy, which does not run yet on a new host. `expire-links` came with v1.2.0, so [upgrade](#upgrade) first; a backup from an older version is fine.
+
+Without Compose, stop vaultd and empty `$DATA`. Then, as the user vaultd runs as and with its settings:
+
+```bash
+tar -xzf vault-backup.tar.gz -C "$DATA" &&    # a running backup: cp -a "$BACKUP/." "$DATA/" &&
+vaultd expire-links &&
+vaultd    # or start its service
+```
+
+The files must stay readable only by the user vaultd runs as (uid 65532 in the image). Then check `https://<host>/healthz` and the log.
 
 A restore takes the instance back to the moment of the backup:
 
-- The database cannot tell which of its shares were burned or deleted since the backup. Without the update, each of them whose content is still stored is served again, with the download count it had then. With it, every link shared before the restore stops working, and cleanup removes the files.
+- The database cannot tell which of its links were burned or deleted since the backup, so `expire-links` ends them all and says how many. Cleanup then removes the files. It refuses to run beside a running vaultd.
 - A file uploaded since the backup has no record. Its content is deleted as leftover from an hour after the start, at most 100 objects an hour, and each sweep that finds more logs a warning.
 - Sessions, accounts and invitations are those of the backup: an account removed since is there again, and an invitation used since is open again. `vaultd accounts` lists both.
 

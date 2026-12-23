@@ -1,5 +1,6 @@
 // Command vaultd serves the vault-share API and, optionally, the built web
-// client. With a command it lets the operator decide who has an account.
+// client. With a command it lets the operator decide who has an account, or
+// ends the links of a restored database.
 package main
 
 import (

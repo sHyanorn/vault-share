@@ -84,3 +84,4 @@
 - [x] Folders shared as one zip (D041)
 - [x] Server setup in the README, run in CI
 - [x] Invitations, and commands that list and remove accounts (D049)
+- [x] A command that ends every link of a restored database, and the manual's restore run in CI (D050)

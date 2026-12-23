@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,14 +21,17 @@ import (
 	"github.com/sHyanorn/vault-share/server/internal/store"
 )
 
-// The operator's commands (D049). They open the database beside a running
-// server or without one, so they take no lock and leave the schema alone.
+// The operator's commands. Those for accounts (D049) open the database beside
+// a running server or without one, so they take no lock and leave the schema
+// alone. expire-links is for a restored database, before a server runs on it
+// (D050).
 
 const usage = `usage:
   vaultd                         run the server
   vaultd invite [-expires 72h]   print a link that makes one account, once
   vaultd accounts                list the accounts and the open invitations
-  vaultd remove NAME             end an account and its files, or take back an open invitation (invite:N)`
+  vaultd remove NAME             end an account and its files, or take back an open invitation (invite:N)
+  vaultd expire-links            end every link in a restored database, before the server starts on it`
 
 const (
 	inviteExpiry    = 72 * time.Hour
@@ -46,7 +50,7 @@ func command(ctx context.Context, args []string, out, notes io.Writer) error {
 	switch name {
 	case "invite":
 		flags.DurationVar(&expires, "expires", inviteExpiry, "")
-	case "accounts":
+	case "accounts", "expire-links":
 	case "remove":
 		operands = 1
 	default:
@@ -66,7 +70,10 @@ func command(ctx context.Context, args []string, out, notes io.Writer) error {
 	if err != nil {
 		return err
 	}
-	st, err := openExisting(ctx, cfg.DataDir)
+	if name == "expire-links" {
+		return expireLinks(ctx, cfg.DataDir, out, notes)
+	}
+	st, err := openExisting(ctx, cfg.DataDir, store.OpenExisting)
 	if err != nil {
 		return err
 	}
@@ -81,12 +88,12 @@ func command(ctx context.Context, args []string, out, notes io.Writer) error {
 }
 
 // openExisting opens the database a server has made in dir.
-func openExisting(ctx context.Context, dir string) (*store.Store, error) {
+func openExisting(ctx context.Context, dir string, open func(context.Context, string) (*store.Store, error)) (*store.Store, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.OpenExisting(ctx, filepath.Join(dir, databaseFile))
+	st, err := open(ctx, filepath.Join(dir, databaseFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("there is no database in %s. The server creates it at its first start; "+
 			"if it has run before, VAULT_DATA_DIR names the wrong directory", dir)
@@ -182,5 +189,27 @@ func remove(ctx context.Context, st *store.Store, name string, out io.Writer) er
 		return fmt.Errorf("%s is removed, but not recorded in the audit log: %w", name, err)
 	}
 	_, err = fmt.Fprintf(out, "%s is removed, and its files with it\n", name)
+	return err
+}
+
+// expireLinks ends every link and every download granted in the database in
+// dir, which cannot tell what was burned or deleted since the backup it comes
+// from. No server may run on it: that one would go on with what it has begun.
+func expireLinks(ctx context.Context, dir string, out, notes io.Writer) error {
+	lock, err := lockDataDir(dir, slog.New(slog.NewTextHandler(notes, nil)))
+	if err != nil {
+		return fmt.Errorf("%w; stop it first", err)
+	}
+	defer lock.Close()
+	st, err := openExisting(ctx, dir, store.OpenRestored)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	n, err := st.ExpireFiles(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Links expired: %d. No link shared before now opens any more.\n", n)
 	return err
 }

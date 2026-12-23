@@ -328,6 +328,14 @@ jobs:
             grep -F "\"uri\":\"$uri\"" caddy.log | grep -qF '"status":502' || { cat caddy.log; exit 1; }
           done
           if grep -F "$secret" caddy.log; then exit 1; fi
+      # The manual's backup and restore for Compose, read from
+      # docs/OPERATIONS.md and run as pasted in the stack's own directory (F76).
+      - name: Restore a backup with the manual's commands
+        working-directory: ${{ runner.temp }}/readme/vault-share
+        run: |
+          docker compose start vaultd
+          curl --fail --silent --show-error --insecure --retry 10 --retry-delay 2 --retry-all-errors https://localhost:8443/healthz
+          python3 scripts/restore_checks.py https://localhost:8443 --cafile "$GITHUB_WORKSPACE/root.crt"
       # The S3 run starts the images built above from compose.image.yaml, the
       # file a release attaches, which must run the stack of compose.yaml.
       - name: Move the stack to S3, on compose.image.yaml

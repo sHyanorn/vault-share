@@ -92,18 +92,8 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // a server. It neither creates a database nor migrates one, since an older
 // server may be using it (D049).
 func OpenExisting(ctx context.Context, path string) (*Store, error) {
-	// SQLite's own error would name neither the file nor the reason.
-	f, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- path comes from configuration
-	if err != nil {
+	if err := existing(path); err != nil {
 		return nil, err
-	}
-	info, err := f.Stat()
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	if info.Size() == 0 {
-		return nil, fmt.Errorf("%s is empty: %w", path, fs.ErrNotExist)
 	}
 	entries, err := migrations.ReadDir("migrations")
 	if err != nil {
@@ -132,6 +122,34 @@ func OpenExisting(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{db: db, claimed: map[string]bool{}}, nil
+}
+
+// OpenRestored opens the database at path for a command that keeps every
+// server out meanwhile (D050). It creates none, but migrates like Open: a
+// backup may be of an earlier version.
+func OpenRestored(ctx context.Context, path string) (*Store, error) {
+	if err := existing(path); err != nil {
+		return nil, err
+	}
+	return Open(ctx, path)
+}
+
+// existing fails when path is no file with content that this process may
+// write. SQLite's own error would name neither the file nor the reason.
+func existing(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- path comes from configuration
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("%s is empty: %w", path, fs.ErrNotExist)
+	}
+	return nil
 }
 
 // connect opens the database file at path, which must exist.
@@ -463,6 +481,25 @@ func (s *Store) Purgeable(ctx context.Context, now time.Time) ([]Purge, error) {
 func (s *Store) ExpireTokens(ctx context.Context, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM download_tokens WHERE expires_at <= ?`, now.Unix())
 	return err
+}
+
+// ExpireFiles expires every file and deletes the download tokens, and reports
+// how many files it expired. Nothing can be downloaded any more, and cleanup
+// removes the files.
+func (s *Store) ExpireFiles(ctx context.Context) (int64, error) {
+	var n int64
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE files SET expires_at = 0 WHERE expires_at > 0`)
+		if err != nil {
+			return err
+		}
+		if n, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM download_tokens`)
+		return err
+	})
+	return n, err
 }
 
 func (s *Store) changed(res sql.Result, err error) (bool, error) {
