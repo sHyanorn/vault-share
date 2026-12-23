@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,15 @@ func TestUnknownCommandsListTheCommands(t *testing.T) {
 		if _, notes, err := operate(t, dir, "invite", "-expires", expires); err == nil || !strings.Contains(notes, "at most 720h") {
 			t.Errorf("-expires %s: %v %q", expires, err, notes)
 		}
+	}
+}
+
+// The restore asks the image with -h whether it has the command, before it
+// touches the data.
+func TestHelpNeedsNoDatabase(t *testing.T) {
+	out, notes, err := operate(t, filepath.Join(t.TempDir(), "none"), "expire-links", "-h")
+	if err != nil || out != usage+"\n" || notes != "" {
+		t.Errorf("%v, printed %q and %q, want the commands", err, out, notes)
 	}
 }
 
@@ -337,6 +347,15 @@ func TestExpireLinksInARestoredBackup(t *testing.T) {
 	}
 	stop()
 
+	// The backup may be of an earlier version, here one without invitations.
+	db, err := sql.Open("sqlite", filepath.Join(backup, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE invitations; DELETE FROM schema_migrations WHERE version = 10`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 	out, notes, err := operate(t, backup, "expire-links")
 	if err != nil || out != "Links expired: 3. No link shared before now opens any more.\n" {
 		t.Errorf("expire-links: %v, printed %q and %q", err, out, notes)
