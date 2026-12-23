@@ -2,8 +2,9 @@ name: release
 # On a v* tag: build the vaultd and Caddy images for amd64 and arm64, write
 # the manifest of the web client in the vaultd image, attest the manifest
 # through Sigstore with this workflow's identity, push both images to GHCR
-# and attest them the same way, and attach the manifest, its attestation and
-# a compose.image.yaml that names the images by digest to a draft release.
+# and attest them the same way, and attach the manifest, its attestation, a
+# compose.image.yaml that names the images by digest and compose.s3.yaml, which
+# goes on top of it, to a draft release.
 # Run by hand on main, it builds and checks the same, pushes only to a registry
 # on the runner, makes the tag of CHANGELOG.md's newest section on the commit it
 # started from and starts itself on that tag, so that every attestation names
@@ -168,6 +169,7 @@ jobs:
           }
           mkdir release
           render "$REGISTRY" > release/compose.image.yaml
+          cp compose.s3.yaml release/
           render localhost:5000/shyanorn > compose.local.yaml
           grep 'image:' release/compose.image.yaml compose.local.yaml
           # The stack runs the amd64 images; the arm64 Caddy loads its Caddyfile once.
@@ -206,7 +208,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compose-image
-          path: release/compose.image.yaml
+          path: release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notes
@@ -217,7 +219,7 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           {
-            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and drafts the release with the manifest, its attestation, compose.image.yaml and the notes below. The digests are this run's; the run on the tag builds its own."
+            echo "Rehearsal: nothing is published. A run on main makes the tag $TAG and starts its run, which pushes $REGISTRY/vault-share and $REGISTRY/vault-share-caddy as ${TAG#v}, attests them and client-manifest.json, and drafts the release with the manifest, its attestation, compose.image.yaml, compose.s3.yaml and the notes below. The digests are this run's; the run on the tag builds its own."
             echo
             cat notes.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -339,7 +341,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      - name: Attach the manifest, its attestation and compose.image.yaml to a draft release
+      - name: Attach the manifest, its attestation and the Compose files to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -352,5 +354,5 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name notes
           url=$(gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file notes.md \
-            client-manifest.json client-manifest.sigstore.json compose.image.yaml)
+            client-manifest.json client-manifest.sigstore.json compose.image.yaml compose.s3.yaml)
           echo "Draft to publish: $url" >> "$GITHUB_STEP_SUMMARY"

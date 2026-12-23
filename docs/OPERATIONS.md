@@ -234,11 +234,15 @@ A transfer ends after 3 hours, whatever its size: 5 GB need about 4 Mbit/s throu
 
 ## S3 storage
 
-With `VAULT_STORAGE=s3`, ciphertext goes to an S3-compatible bucket instead of the data volume. To try it against a throwaway local gateway:
+With `VAULT_STORAGE=s3`, ciphertext goes to an S3-compatible bucket instead of the data volume. To try it with the published images and a throwaway local gateway, in a new directory:
 
 ```bash
-docker compose -f compose.yaml -f compose.s3.yaml up --build
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+curl -fsSL -o compose.s3.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.s3.yaml &&
+docker compose -f compose.yaml -f compose.s3.yaml up -d
 ```
+
+In a clone, `docker compose -f compose.yaml -f compose.s3.yaml up --build`. The gateway forgets its files when it stops.
 
 For a real bucket, set the `VAULT_S3_*` settings in `.env`. The bucket must:
 
