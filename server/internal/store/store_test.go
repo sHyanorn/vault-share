@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,25 +315,9 @@ func TestDownloadTokensAreOneTime(t *testing.T) {
 	}
 }
 
-// The statement docs/OPERATIONS.md runs after a restore expires every share
-// of the backup, those burned or deleted since it was made included, and
-// their download tokens.
-func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
-	doc, err := os.ReadFile("../../../docs/OPERATIONS.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := regexp.MustCompile(`"(UPDATE files [^"]*)"`).FindAllSubmatch(doc, -1)
-	if len(found) == 0 {
-		t.Fatal("docs/OPERATIONS.md has no UPDATE statement for a restore")
-	}
-	statement := string(found[0][1])
-	for _, other := range found[1:] {
-		if string(other[1]) != statement {
-			t.Errorf("the manual runs %q and %q", statement, other[1])
-		}
-	}
-
+// After a restore, ExpireFiles ends every share of the backup, those burned
+// or deleted since it was made included, and their download tokens.
+func TestExpireFilesEndsTheBackupsShares(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path, backup := filepath.Join(dir, "vault.db"), filepath.Join(dir, "backup.db")
@@ -342,7 +325,6 @@ func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The statement runs on the wall clock, and so do these times.
 	now := time.Now()
 	f := sample("burned")
 	f.CreatedAt, f.ExpiresAt = now.Add(-time.Hour), now.Add(24*time.Hour)
@@ -375,18 +357,17 @@ func TestRestoreStatementExpiresTheBackupsShares(t *testing.T) {
 		t.Fatalf("the restore did not bring the burned file back: %v", err)
 	}
 
-	if _, err := s.db.ExecContext(ctx, statement); err != nil {
-		t.Fatalf("%s: %v", statement, err)
+	if n, err := s.ExpireFiles(ctx); err != nil || n != 1 {
+		t.Fatalf("expired %d files, want 1: %v", n, err)
 	}
-	now = time.Now()
 	if restored, err := s.GetFile(ctx, f.ID); err != nil || restored.Live(now) {
-		t.Errorf("the burned file is live after the statement: %v", err)
+		t.Errorf("the burned file is live after it: %v", err)
 	}
 	if _, granted, err := s.GrantDownload(ctx, f.ID, []byte("token"), now, now.Add(time.Minute)); err != nil || granted {
-		t.Errorf("the burned file grants a download after the statement: %v", err)
+		t.Errorf("the burned file grants a download after it: %v", err)
 	}
 	if valid, err := s.DownloadTokenValid(ctx, f.ID, hash, now); err != nil || valid {
-		t.Errorf("a download token from before the backup is valid after the statement: %v", err)
+		t.Errorf("a download token from before the backup is valid after it: %v", err)
 	}
 	purges, err := s.Purgeable(ctx, now)
 	if err != nil || len(purges) != 1 || purges[0].ID != f.ID {
@@ -779,6 +760,48 @@ func TestOpenExistingCreatesAndMigratesNothing(t *testing.T) {
 		}
 		if count(&after); after != before {
 			t.Errorf("%d migrations applied by a command", after-before)
+		}
+	}
+}
+
+// A backup taken before an upgrade is restored under the new version.
+func TestOpenRestoredTakesAnEarlierVersionsDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "vault.db")
+	for range 2 { // missing, then empty
+		if _, err := OpenRestored(ctx, path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("no database: %v", err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first, err := migrations.ReadFile("migrations/0001_files.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := connect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, fstest.MapFS{"0001_files.sql": {Data: first}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO files VALUES ('a', 1, x'00', x'00', x'00', 1, 9000000000, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := OpenRestored(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, want := range []int64{1, 0} { // a second run finds nothing left
+		if n, err := s.ExpireFiles(ctx); err != nil || n != want {
+			t.Errorf("expired %d files, want %d: %v", n, want, err)
 		}
 	}
 }
