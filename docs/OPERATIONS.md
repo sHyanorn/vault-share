@@ -62,14 +62,17 @@ Under Compose, on the same host or on a new one, in the directory with `compose.
 ```bash
 docker compose create && docker compose stop vaultd &&
 docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup:ro" \
-  busybox:1.36 sh -c 'find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data' &&
+  busybox:1.36 sh -c 'tar -tzf /backup/vault-backup.tar.gz ./vault.db > /dev/null && echo "Replacing the data" &&
+    find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data' &&
 docker compose run --rm vaultd expire-links &&
 docker compose up -d
 ```
 
+The block reads the backup to its end first. Where that is missing, cut short or without `vault.db`, it stops before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line, start vaultd only by running the block again, or the backup's links may work again.
+
 The last line also starts Caddy, which does not run yet on a new host. `expire-links` came with v1.2.0, so [upgrade](#upgrade) first; a backup from an older version is fine.
 
-Without Compose, stop vaultd and empty `$DATA`. Then, as the user vaultd runs as and with its settings:
+Without Compose, stop vaultd. Empty `$DATA` only once `tar -tzf vault-backup.tar.gz ./vault.db` prints that name and no error. Then, as the user vaultd runs as and with its settings:
 
 ```bash
 tar -xzf vault-backup.tar.gz -C "$DATA" &&    # a running backup: cp -a "$BACKUP/." "$DATA/" &&

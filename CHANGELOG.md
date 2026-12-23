@@ -26,6 +26,7 @@ With a clone, `git pull && docker compose up --build -d`. Files, links, accounts
 ### Operators
 
 - `vaultd expire-links` ends every link in a restored database and every download already granted, and says how many links that were. It needs no network and no second image, takes backups of earlier versions, and refuses while a vaultd runs on the same data. The restore in docs/OPERATIONS.md uses it, is the same on a new host and starts Caddy there too (52eeed8; D050).
+- The restore for Compose checks that the backup is whole and holds `vault.db` before it empties the data directory. It used to empty it first, so a missing or cut backup cost the data that was there (D050).
 - A request for a host other than the server's name, such as its address, gets an empty 421 from Caddy on both ports, where it got an empty 200, also while vaultd was down (6ff0a85; D033).
 - The README puts a server up from the published images, with no clone and no build. docs/OPERATIONS.md has the way from a clone to the images, which keeps the data only in the same directory, and says how to keep a Caddyfile of your own beside them (b4afdc4).
 
