@@ -107,6 +107,42 @@ func TestS3RequestsTimeOut(t *testing.T) {
 	}
 }
 
+// Somebody waits for these answers, so the retries must not multiply the
+// timeout, and a download that runs longer than it must go on (D054).
+func TestS3AnswersAreAwaitedForSeconds(t *testing.T) {
+	cfg := S3Config{Endpoint: silentService(t), Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s", PathStyle: true}
+	silent := &S3{client: newS3Client(cfg, responseTimeout, writeTimeout), bucket: "vault", answerTimeout: 200 * time.Millisecond}
+	ctx := context.Background()
+	for name, ask := range map[string]func() error{
+		"Open":   func() error { _, err := silent.Open(ctx, newID(), 0); return err },
+		"Delete": func() error { return silent.Delete(ctx, newID()) },
+		"Has":    func() error { _, err := silent.Has(ctx, newID()); return err },
+	} {
+		start := time.Now()
+		if err := ask(); err == nil || errors.Is(err, ErrNotFound) || time.Since(start) > 2*time.Second {
+			t.Errorf("%s of a silent service: %v after %v", name, err, time.Since(start))
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "a")
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(400 * time.Millisecond)
+		_, _ = io.WriteString(w, "b")
+	}))
+	defer srv.Close()
+	cfg.Endpoint = srv.URL
+	slow := &S3{client: newS3Client(cfg, responseTimeout, writeTimeout), bucket: "vault", answerTimeout: 200 * time.Millisecond}
+	rc, err := slow.Open(ctx, newID(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if got, err := io.ReadAll(rc); err != nil || string(got) != "ab" {
+		t.Errorf("content that takes longer than the answer: %q %v", got, err)
+	}
+}
+
 // fakeS3 answers just enough of the S3 API for the checks of NewS3.
 type fakeS3 struct {
 	versioning  string // a versioning status, or "unsupported"
@@ -211,10 +247,14 @@ func TestS3PutOutlivesACancellationAfterTheBody(t *testing.T) {
 
 func TestS3MissingBucketIsAnError(t *testing.T) {
 	s := newS3(t)
-	gone := &S3{client: s.client, bucket: fmt.Sprintf("vault-missing-%x", randomBytes(6))}
+	gone := *s
+	gone.bucket = fmt.Sprintf("vault-missing-%x", randomBytes(6))
 	ctx := context.Background()
 	if _, err := gone.Open(ctx, newID(), 0); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("Open: %v", err)
+	}
+	if _, err := gone.Has(ctx, newID()); err == nil {
+		t.Error("Has answered for a missing bucket")
 	}
 	if err := gone.Delete(ctx, newID()); err == nil {
 		t.Error("Delete reported success")

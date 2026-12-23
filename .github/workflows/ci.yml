@@ -386,6 +386,11 @@ jobs:
           if docker compose logs vaultd | grep 'deleted orphaned content'; then
             exit 1
           fi
+      # Last, since the gateway loses its files when it stops.
+      - name: S3 frozen and stopped costs no download
+        run: |
+          docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt s3-root.crt
+          python3 scripts/storage_checks.py https://localhost:8443 --cafile s3-root.crt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

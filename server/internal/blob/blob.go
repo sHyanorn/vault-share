@@ -28,6 +28,9 @@ type Store interface {
 	// Put stores exactly size bytes read from r under id. Content is never
 	// replaced, and a failed or interrupted Put leaves nothing behind.
 	Put(ctx context.Context, id string, size int64, r io.Reader) error
+	// Has reports whether content is stored under id. An error means that
+	// the store did not answer, within seconds, or failed.
+	Has(ctx context.Context, id string) (bool, error)
 	// Open returns the content stored under id from byte offset on, which
 	// is below its size, or 0.
 	Open(ctx context.Context, id string, offset int64) (io.ReadCloser, error)
