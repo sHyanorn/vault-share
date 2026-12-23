@@ -93,3 +93,4 @@
 - [x] The storage asked before a download is counted, frozen and stopped in CI (D054)
 - [x] Marks after a link's key ignored (D055)
 - [x] The API's requests in SPEC.md, with a client written from it in CI
+- [x] A backup under Compose while vaultd runs, run in CI, and compose.s3.yaml among the release's files

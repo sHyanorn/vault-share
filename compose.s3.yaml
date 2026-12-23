@@ -1,6 +1,7 @@
 # vaultd on S3, with a throwaway Versity S3 Gateway as the bucket. CI uses it,
-# and it shows the S3 store locally:
-#   docker compose -f compose.yaml -f compose.s3.yaml up --build
+# and it shows the S3 store locally, on top of a clone's compose.yaml or of a
+# release's compose.image.yaml saved under that name:
+#   docker compose -f compose.yaml -f compose.s3.yaml up
 services:
   s3:
     image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
