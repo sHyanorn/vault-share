@@ -2,6 +2,49 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
+## [1.3.0] - DATE
+
+An operator can look up and end one link that somebody reports, and each account that was invited has an upload budget of its own, so an office no longer shares one. While S3 is out of reach no download is lost, and a link that a mail program ended with a full stop or a bracket opens. The share format and the stored schema are unchanged, and links shared with earlier versions keep working. The two new commands and two new error codes of the API make this a minor version.
+
+### Upgrading from v1.2.1
+
+In the same directory, with the published images:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+docker compose up -d
+```
+
+With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay, and no setting changes. From v1.2.0 the steps are the same; read the section 1.2.1 too, which names accounts to remove again.
+
+- With `VAULT_UPLOADS=accounts`, each account made with an invitation may now upload 4 GiB a day, or one file of the largest size, where all behind one address shared that much. `VAULT_MAX_TOTAL_BYTES` is then what bounds an office, so check that it suits the disk.
+- A script that reads the API's error codes meets `account_budget` (429) and `storage_unavailable` (503, where a storage that failed gave a 500 `internal`).
+
+**Going back.** v1.2.1 and v1.2.0 run on the same database, and docs/OPERATIONS.md, "Going back to an older version", has the commands. All accounts behind one address then share one budget again.
+
+### Senders and recipients
+
+- An account that was invited has its own daily upload budget, from whatever address, and the page says "Your account has used up its uploads for now" when that is spent. Before, one colleague's video stopped the whole office until the next day (11f501f; D053).
+- While the server cannot reach its S3 storage, uploads and downloads are refused within 10 seconds and the page says so. A download is no longer counted for it: a one-download link used to be gone although nobody had got the file (c916e7e; D054).
+- A link opens when punctuation, a closing bracket or a quotation mark stuck to its end, and so do delete and invitation links. Such a link was called incomplete (9da5224; D055).
+- Deleting a file ends downloads of it that are running, within a minute. They used to go on to their end (93eaf1f; D052).
+
+### Operators
+
+- `vaultd show` tells of one link whether it still opens and if not why, when it was made and ends, its size, its downloads and its account. `vaultd delete` ends one link and every download already granted. Both ask for the link, so that its key stays out of the shell's history, and print it without the key. docs/OPERATIONS.md, "A report about a link", says what you can and cannot see and what to answer (93eaf1f; D052).
+- The audit log records when a download was confirmed and when a link was used up, and, where uploads need an account, which account made a file. It keeps that for 30 days, also when the file is gone. Of links from before the upgrade `show` knows less (93eaf1f; D052).
+- docs/OPERATIONS.md has a backup for Compose while vaultd runs, which writes the archive that the restore takes (e4ea9bf).
+- Each release carries compose.s3.yaml, which puts the published images on a throwaway S3 gateway to try (86d543d).
+- docs/SPEC.md names the requests, JSON fields and errors that a client needs, and CI runs a client written from it (531b47e).
+
+### Client manifest
+
+The release carries a new client-manifest.json and its attestation, as described in docs/VERIFYING.md. The client's files have changed since v1.1.0.
+
+### Remaining
+
+As in 1.1.0.
+
 ## [1.2.1] - 2026-12-23
 
 An account can be ended and a backup restored whatever the number of files. Under Compose, which runs the image read-only, both failed from about 40 files on. The web client, the API, the share format and the stored schema are unchanged.
