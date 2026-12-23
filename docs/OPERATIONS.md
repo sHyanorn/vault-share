@@ -73,7 +73,7 @@ docker compose up -d
 
 The first line asks the image, away from the data, whether it has `expire-links`. The block then reads the backup to its end. When the image is too old, or the backup is missing, cut short or without `vault.db`, the block stops with an error before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line, after a dropped connection, or when in doubt, run the whole block again and start vaultd in no other way, or links of the backup may work again. The last line also starts Caddy, which does not run yet on a new host.
 
-A backup made while vaultd ran is a directory. Pack it for this block, as root: `tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .`
+A backup made while vaultd ran is a directory. Pack it for this block, as root: `(umask 077 && tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .)`
 
 Without Compose, stop vaultd. Empty `$DATA` only once `tar -tzf vault-backup.tar.gz ./vault.db` prints that name and no error. Then, as the user vaultd runs as and with its settings:
 

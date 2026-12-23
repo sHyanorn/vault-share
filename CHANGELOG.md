@@ -21,7 +21,7 @@ With a clone, `git pull && docker compose up --build -d`. Files, links, accounts
 
 ### Security
 
-- **F76.** Under Compose the restore installed sqlite from Alpine's servers to expire the links. Where that failed, the next line started vaultd all the same, and a one-download link that had been used could be downloaded again, with nothing in the log. The commands now stop at the first step that fails and leave vaultd down. If you restored a backup under v1.1.0 and that step failed, docs/security/FINDINGS.md says how to end the links (4fadccf).
+- **F76.** Under Compose the restore installed sqlite from Alpine's servers to expire the links. Where that failed, the next line started vaultd all the same, and a one-download link that had been used could be downloaded again, with nothing in the log. The commands now stop at the first step that fails and do not start vaultd. If you restored a backup under v1.1.0 and that step failed, docs/security/FINDINGS.md says how to end the links (4fadccf).
 
 ### Operators
 
