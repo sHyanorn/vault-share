@@ -2,6 +2,69 @@
 
 Changes a user or an operator of vault-share sees, by release. Each line names its commits, and the decisions (D) in docs/DECISIONS.md and findings (F) in docs/security/FINDINGS.md behind it.
 
+## [1.2.1] - DATE
+
+An account can be ended and a backup restored whatever the number of files. Under Compose, which runs the image read-only, both failed from about 40 files on. The web client, the API, the share format and the stored schema are unchanged.
+
+### What failed
+
+SQLite moves the journal of a large change, or a long sort, to a temporary file, and under Compose it found no directory for one. The command then said `disk I/O error (6410)`.
+
+| What | Fails from | Since |
+|---|---|---|
+| "Delete account" in the web page, with "internal error" | about 40 files in the account | v1.0.0 |
+| `vaultd remove NAME` | about 40 files in the account | v1.1.0 |
+| `vaultd accounts` | about 64,000 sign-ins in the audit log | v1.1.0 |
+| The restore of docs/OPERATIONS.md, at `expire-links` | about 40 links in the backup | v1.2.0 |
+
+Nothing was left half done. An account that could not be ended stayed whole, with its sessions and its links. A restore had already replaced the data when it failed, and left vaultd stopped.
+
+### Upgrading from v1.2.0
+
+**After a restore that failed,** do not run `docker compose up`, which would bring burned links back. Run only the `curl` line below, or in a clone `git pull && docker compose build`, and then the whole restore block of docs/OPERATIONS.md again with the same backup.
+
+Otherwise, in the same directory, with the published images:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
+docker compose up -d
+```
+
+With a clone, `git pull && docker compose up --build -d`. Files, links, accounts and sessions stay, and no setting changes. From v1.1.0, read the section 1.2.0 too.
+
+**Then remove again** every account whose `remove` failed: `docker compose exec vaultd /vaultd accounts` lists those that are still there. A user whose "Delete account" failed deletes the account again.
+
+**If you cannot upgrade yet,** give the command a directory for the file. In v1.1.0 and v1.2.0:
+
+```bash
+docker compose exec -e SQLITE_TMPDIR=/data vaultd /vaultd remove NAME
+```
+
+In the restore block of v1.2.0, the line with `expire-links &&` becomes:
+
+```bash
+docker compose run --rm -e SQLITE_TMPDIR=/data vaultd expire-links &&
+```
+
+**Going back.** v1.2.0 and v1.1.0 run on the same database, and docs/OPERATIONS.md, "Going back to an older version", has the commands.
+
+### Security
+
+- **F77.** An account with about 40 files or more could not be ended, neither by the operator nor by its owner, so a stranger's session and links went on. docs/security/FINDINGS.md has the details (1281512).
+
+### Operators
+
+- SQLite keeps its temporary files in memory. Ending an account or the links of a restored database takes about 3 KiB of memory for each file, for one to three seconds: 44 MiB in all with 10,000 files, 295 MiB with 100,000 (1281512; D051).
+- A restore needs v1.2.1 or later. docs/OPERATIONS.md says what to do when a step fails after the old data is gone (9eef2e8).
+
+### Client manifest
+
+The release carries a new client-manifest.json and its attestation, as described in docs/VERIFYING.md. The client's files are those of v1.1.0 and v1.2.0.
+
+### Remaining
+
+As in 1.1.0.
+
 ## [1.2.0] - 2026-12-23
 
 A restore from a backup no longer brings burned links back when one of its steps fails, and a probe of the server by its address no longer reads as healthy while vaultd is down. The web client, the API, the share format and the stored schema are unchanged. The new command `vaultd expire-links` makes this a minor version.
@@ -143,6 +206,7 @@ After a button in the sign-out message is pressed and the message is replaced, n
 
 First release.
 
+[1.2.1]: https://github.com/sHyanorn/vault-share/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/sHyanorn/vault-share/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/sHyanorn/vault-share/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/sHyanorn/vault-share/compare/v1.0.0...v1.0.1
