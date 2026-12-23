@@ -306,13 +306,13 @@ Every release is newer than this commit. A deployment built from main before 10 
 Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since a restore needs v1.2.1 or later. With the images, in the same directory:
 
 ```bash
-curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/download/v1.1.0/compose.image.yaml &&
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/download/v1.2.1/compose.image.yaml &&
 docker compose up -d
 ```
 
-In a clone, `git fetch --tags && git checkout v1.1.0 && docker compose up --build -d`.
+In a clone, `git fetch --tags && git checkout v1.2.1 && docker compose up --build -d`.
 
-v1.2.0, v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
+v1.2.1, v1.2.0, v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
 ## Releases
 
