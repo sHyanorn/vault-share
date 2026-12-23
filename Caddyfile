@@ -46,8 +46,9 @@ http://{$VAULT_DOMAIN:localhost} {
 }
 
 # Any other host, such as the server's address: without this block Caddy
-# answers it with an empty 200, also while vaultd is down, so a probe by
-# address would never fail. 421 is vaultd's own answer to such a host (D022).
+# answers it over HTTPS with an empty 200, also while vaultd is down, and
+# redirects HTTP there, so a probe by address would never fail. 421 is
+# vaultd's own answer to such a host (D022).
 http://, https:// {
 	respond 421
 }

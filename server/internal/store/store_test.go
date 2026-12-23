@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -333,6 +334,20 @@ func TestExpireFilesEndsTheBackupsShares(t *testing.T) {
 	if _, granted, err := s.GrantDownload(ctx, f.ID, hash, now, now.Add(time.Hour)); err != nil || !granted {
 		t.Fatalf("grant: %v", err)
 	}
+	// An account's file, one still without its content, and an invitation.
+	uid, err := s.CreateUser(ctx, User{Username: "alice", Salt: []byte("salt"), AuthHash: "hash", SealedKey: []byte("sealed"), CreatedAt: now}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := []File{sample("kept"), sample("pending")}
+	others[0].UserID = uid
+	for i := range others {
+		others[i].CreatedAt, others[i].ExpiresAt = f.CreatedAt, f.ExpiresAt
+		mustCreate(t, s, others[i], i == 0)
+	}
+	if _, err := s.CreateInvitation(ctx, []byte("invitation"), now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
 		t.Fatal(err)
 	}
@@ -357,8 +372,16 @@ func TestExpireFilesEndsTheBackupsShares(t *testing.T) {
 		t.Fatalf("the restore did not bring the burned file back: %v", err)
 	}
 
-	if n, err := s.ExpireFiles(ctx); err != nil || n != 1 {
-		t.Fatalf("expired %d files, want 1: %v", n, err)
+	if n, err := s.ExpireFiles(ctx); err != nil || n != 3 {
+		t.Fatalf("expired %d files, want 3: %v", n, err)
+	}
+	for _, f := range others {
+		if f, err := s.GetFile(ctx, f.ID); err != nil || f.ExpiresAt.After(now) {
+			t.Errorf("%s has not expired: %v", f.ID, err)
+		}
+	}
+	if open, err := s.OpenInvitations(ctx, now); err != nil || len(open) != 1 {
+		t.Errorf("open invitations after it: %v %v, want the one", open, err)
 	}
 	if restored, err := s.GetFile(ctx, f.ID); err != nil || restored.Live(now) {
 		t.Errorf("the burned file is live after it: %v", err)
@@ -370,8 +393,8 @@ func TestExpireFilesEndsTheBackupsShares(t *testing.T) {
 		t.Errorf("a download token from before the backup is valid after it: %v", err)
 	}
 	purges, err := s.Purgeable(ctx, now)
-	if err != nil || len(purges) != 1 || purges[0].ID != f.ID {
-		t.Errorf("Purgeable = %v, %v; want the burned file", purges, err)
+	if err != nil || !slices.Contains(purges, Purge{ID: f.ID}) {
+		t.Errorf("Purgeable = %v, %v; want the burned file among them", purges, err)
 	}
 }
 
@@ -765,7 +788,7 @@ func TestOpenExistingCreatesAndMigratesNothing(t *testing.T) {
 }
 
 // A backup taken before an upgrade is restored under the new version.
-func TestOpenRestoredTakesAnEarlierVersionsDatabase(t *testing.T) {
+func TestOpenRestoredTakesAnEarlierVersionsDatabaseAndNoLaterOne(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "vault.db")
 	for range 2 { // missing, then empty
@@ -803,5 +826,12 @@ func TestOpenRestoredTakesAnEarlierVersionsDatabase(t *testing.T) {
 		if n, err := s.ExpireFiles(ctx); err != nil || n != want {
 			t.Errorf("expired %d files, want %d: %v", n, want, err)
 		}
+	}
+
+	if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRestored(ctx, path); err == nil || !strings.Contains(err.Error(), "from a later version") {
+		t.Errorf("a later version's database: %v", err)
 	}
 }

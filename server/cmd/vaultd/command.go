@@ -56,7 +56,12 @@ func command(ctx context.Context, args []string, out, notes io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q\n%s", name, usage)
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	err := flags.Parse(args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		_, err = fmt.Fprintln(out, usage)
+		return err
+	}
+	if err != nil {
 		return fmt.Errorf("%s: %w\n%s", name, err, usage)
 	}
 	if flags.NArg() != operands {

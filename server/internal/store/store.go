@@ -95,27 +95,13 @@ func OpenExisting(ctx context.Context, path string) (*Store, error) {
 	if err := existing(path); err != nil {
 		return nil, err
 	}
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		return nil, err
-	}
-	want, err := version(entries[len(entries)-1])
-	if err != nil {
-		return nil, err
-	}
 	db, err := connect(path)
 	if err != nil {
 		return nil, err
 	}
-	var have int
-	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have)
-	switch {
-	case err != nil:
-		err = fmt.Errorf("schema version: %w", err)
-	case have < want:
+	pending, err := pendingMigrations(ctx, db)
+	if err == nil && pending {
 		err = errors.New("the schema is from an earlier version; start this version's server once first")
-	case have > want:
-		err = errors.New("the schema is from a later version; use the vaultd of that version")
 	}
 	if err != nil {
 		_ = db.Close()
@@ -131,7 +117,37 @@ func OpenRestored(ctx context.Context, path string) (*Store, error) {
 	if err := existing(path); err != nil {
 		return nil, err
 	}
+	db, err := connect(path)
+	if err != nil {
+		return nil, err
+	}
+	_, err = pendingMigrations(ctx, db)
+	_ = db.Close()
+	if err != nil {
+		return nil, err
+	}
 	return Open(ctx, path)
+}
+
+// pendingMigrations reports whether the database is of an earlier version,
+// and fails when it is of a later one.
+func pendingMigrations(ctx context.Context, db *sql.DB) (bool, error) {
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return false, err
+	}
+	want, err := version(entries[len(entries)-1])
+	if err != nil {
+		return false, err
+	}
+	var have int
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have); err != nil {
+		return false, fmt.Errorf("schema version: %w", err)
+	}
+	if have > want {
+		return false, errors.New("the schema is from a later version; use the vaultd of that version")
+	}
+	return have < want, nil
 }
 
 // existing fails when path is no file with content that this process may

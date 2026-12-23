@@ -32,7 +32,7 @@ Under Compose, where the vaultd image has no shell:
 
 ```bash
 docker compose stop vaultd
-docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup" \
+docker run --rm --volumes-from "$(docker compose ps -aq vaultd | head -n 1)" -v "$PWD:/backup" \
   busybox:1.36 sh -c 'umask 077 && tar -czf /backup/vault-backup.tar.gz -C /data .'
 docker compose start vaultd
 ```
@@ -55,22 +55,25 @@ cp -a "$DATA/blobs" "$BACKUP/"    # or copy the bucket
 
 ## Restore
 
-Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd only when every step before it succeeded, so when one fails, vaultd stays down: mend the cause and run the block again.
+Restore all four items from the same backup into an empty data directory. Then, before vaultd starts, `vaultd expire-links` ends every link in the restored database and every download already granted. Without it, vaultd serves links again that were burned or deleted since the backup. Each block below starts vaultd last, and only when every step before it succeeded: a step that fails never starts it.
+
+A restore needs v1.2.0 or later, while the backup may be older. Where `compose.yaml` is older, first run only the `curl` line of [Upgrade](#upgrade), or in a clone `git pull && docker compose build`. Make no new backup at this point, since it would overwrite the one you restore, and run no `docker compose up`.
 
 Under Compose, on the same host or on a new one, in the directory with `compose.yaml`, `.env` and the backup:
 
 ```bash
+docker compose run --rm -e VAULT_DATA_DIR=/none vaultd expire-links -h > /dev/null &&
 docker compose create && docker compose stop vaultd &&
-docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" -v "$PWD:/backup:ro" \
+docker run --rm --init --volumes-from "$(docker compose ps -aq vaultd | head -n 1)" -v "$PWD:/backup:ro" \
   busybox:1.36 sh -c 'tar -tzf /backup/vault-backup.tar.gz ./vault.db > /dev/null && echo "Replacing the data" &&
     find /data -mindepth 1 -delete && tar -xzf /backup/vault-backup.tar.gz -C /data' &&
 docker compose run --rm vaultd expire-links &&
 docker compose up -d
 ```
 
-The block reads the backup to its end first. Where that is missing, cut short or without `vault.db`, it stops before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line, start vaultd only by running the block again, or the backup's links may work again.
+The first line asks the image, away from the data, whether it has `expire-links`. The block then reads the backup to its end. When the image is too old, or the backup is missing, cut short or without `vault.db`, the block stops with an error before it prints `Replacing the data`: nothing has changed, and `docker compose up -d` brings the old data back with its links. After that line, after a dropped connection, or when in doubt, run the whole block again and start vaultd in no other way, or links of the backup may work again. The last line also starts Caddy, which does not run yet on a new host.
 
-The last line also starts Caddy, which does not run yet on a new host. `expire-links` came with v1.2.0, so [upgrade](#upgrade) first; a backup from an older version is fine.
+A backup made while vaultd ran is a directory. Pack it for this block, as root: `tar --owner=65532 --group=65532 -czf vault-backup.tar.gz -C "$BACKUP" .`
 
 Without Compose, stop vaultd. Empty `$DATA` only once `tar -tzf vault-backup.tar.gz ./vault.db` prints that name and no error. Then, as the user vaultd runs as and with its settings:
 
@@ -84,7 +87,7 @@ The files must stay readable only by the user vaultd runs as (uid 65532 in the i
 
 A restore takes the instance back to the moment of the backup:
 
-- The database cannot tell which of its links were burned or deleted since the backup, so `expire-links` ends them all and says how many. Cleanup then removes the files. It refuses to run beside a running vaultd.
+- The database cannot tell which of its links were burned or deleted since the backup, so `expire-links` ends them all and says how many. Cleanup then removes the files. It refuses to run beside a running vaultd, and on the database of a later version.
 - A file uploaded since the backup has no record. Its content is deleted as leftover from an hour after the start, at most 100 objects an hour, and each sweep that finds more logs a warning.
 - Sessions, accounts and invitations are those of the backup: an account removed since is there again, and an invitation used since is open again. `vaultd accounts` lists both.
 
@@ -104,7 +107,7 @@ vaultd checks two things before it serves anything and exits with a message when
 Under Compose, where that user is uid 65532:
 
 ```bash
-docker run --rm --volumes-from "$(docker compose ps -aq vaultd)" busybox:1.36 \
+docker run --rm --volumes-from "$(docker compose ps -aq vaultd | head -n 1)" busybox:1.36 \
   sh -c 'umask 077 && head -c 32 /dev/urandom > /data/account.key && chown 65532:65532 /data/account.key'
 ```
 
@@ -157,7 +160,7 @@ When sign-up answers 503 `capacity`, the instance holds `VAULT_MAX_ACCOUNTS` acc
 - 128 MiB is a fixed floor under which the database soon fails. Uploads leave 144 MiB free: see [when it fills up](#when-it-fills-up).
 - The check reads one row. It does not find damaged pages elsewhere in the database, and vaultd runs no integrity check at startup. `sqlite3 vault.db "PRAGMA integrity_check"` on a backup does.
 - Compose defines no health check for the vaultd container; probe `/healthz` from outside.
-- Probe it by the server's name. By address, or by any other name, Caddy answers 421, whether vaultd runs or not. Up to v1.1.0 that answer was an empty 200, so a monitor set up by address never noticed an outage.
+- Probe it by the server's name. By address, or by any other name, Caddy answers 421 on both ports, whether vaultd runs or not. Up to v1.1.0 it answered an empty 200 over HTTPS and redirected HTTP there, so a monitor or load balancer set up by address never noticed an outage.
 
 ## When it fills up
 
@@ -203,7 +206,7 @@ vaultd checks the last two at startup and refuses to start otherwise. Its creden
 
 ## Upgrade
 
-Read the [changelog](../CHANGELOG.md) and make a backup first. Files, links and accounts stay, as long as you upgrade in the same directory. With the published images:
+Read the [changelog](../CHANGELOG.md) and make a backup first, unless you are here to [restore](#restore) one. Files, links and accounts stay, as long as you upgrade in the same directory. With the published images:
 
 ```bash
 curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/latest/download/compose.image.yaml &&
@@ -244,7 +247,14 @@ Every release is newer than this commit. A deployment built from main before 10 
 
 ## Going back to an older version
 
-Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since only v1.2.0 and later have `expire-links`.
+Going back in place, with the old version in the same directory, keeps the links; restoring the backup keeps its accounts and ends every link. Restore before you go back, since only v1.2.0 and later have `expire-links`. With the images, in the same directory:
+
+```bash
+curl -fsSL -o compose.yaml https://github.com/sHyanorn/vault-share/releases/download/v1.1.0/compose.image.yaml &&
+docker compose up -d
+```
+
+In a clone, `git fetch --tags && git checkout v1.1.0 && docker compose up --build -d`.
 
 v1.1.0, v1.0.1 and v1.0.0 start on the database of this version. v1.0.1 and v1.0.0 know neither `VAULT_UPLOADS=accounts` nor invitations, so anyone who reaches the server can upload. What is uploaded there belongs to no account unless it is in My files, so a later `vaultd remove` leaves it until it expires.
 
