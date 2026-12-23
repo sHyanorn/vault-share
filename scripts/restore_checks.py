@@ -6,8 +6,9 @@ stack ends.
 
     python3 scripts/restore_checks.py https://localhost --cafile root.crt
 
-A link burned after the backup must stay burned, and a restore that stops
-halfway must leave vaultd down (F76). Exits 1 when a check fails.
+A link burned after the backup must stay burned, a restore that stops halfway
+must leave vaultd down (F76), and one whose archive is missing or cut must
+leave the data alone. Exits 1 when a check fails.
 """
 
 import argparse
@@ -22,6 +23,8 @@ import time
 
 import blackbox
 
+ARCHIVE = pathlib.Path("vault-backup.tar.gz")
+WHOLE = pathlib.Path("whole.tar.gz")
 MANUAL = pathlib.Path(__file__).parent.parent / "docs" / "OPERATIONS.md"
 
 
@@ -43,6 +46,12 @@ def failing(directory, word):
     docker.write_text(f'#!/bin/sh\ncase "$*" in *{word}*) exit 1 ;; esac\nexec {shutil.which("docker")} "$@"\n')
     docker.chmod(0o755)
     return f"{directory}:{os.environ['PATH']}"
+
+
+def cut():
+    """Leaves an archive without its last 100 bytes. Only root may read the whole one."""
+    subprocess.run(["docker", "run", "--rm", "-v", f"{os.getcwd()}:/backup", "busybox:1.36", "sh", "-c",
+                    f"cd /backup && head -c $(($(wc -c < {WHOLE}) - 100)) {WHOLE} > {ARCHIVE}"], check=True)
 
 
 def main():
@@ -71,6 +80,16 @@ def main():
     t.ok(t.grant(burned).status == 404, "a link is burned after the backup")
 
     restore = block("Restore")
+    ARCHIVE.rename(WHOLE)
+    for what, damage in (("missing", lambda: None), ("cut", cut)):
+        damage()
+        code = paste(restore)
+        t.ok(code != 0 and not healthy(5), f"a restore whose archive is {what} leaves vaultd down", f"exit {code}")
+        subprocess.run(["docker", "compose", "up", "-d"], check=True)
+        t.ok(healthy(30) and t.grant(live).status == 200 and t.content(live.id, begun).status == 200
+             and t.grant(burned).status == 404, f"and the links as they were before, archive {what}")
+    WHOLE.replace(ARCHIVE)
+
     with tempfile.TemporaryDirectory() as directory:
         code = paste(restore, failing(directory, "expire-links"))
     t.ok(code != 0 and not healthy(5), "a restore whose links did not expire leaves vaultd down", f"exit {code}")
