@@ -1,9 +1,11 @@
 """The vault-share share format, written from docs/SPEC.md section 4 and
 docs/DECISIONS.md D012 and D019, with pyca/cryptography for the primitives."""
 
+import base64
 import hashlib
 import hmac
 import json
+import re
 import unicodedata
 
 from cryptography.exceptions import InvalidTag
@@ -24,6 +26,14 @@ WRAPPED_LENGTH = 16 + 12 + SECRET_LENGTH + TAG
 
 class FormatError(ValueError):
     """A body, blob or wrapped secret that the format does not allow."""
+
+
+def parse_link(link: str) -> tuple[str, bytes]:
+    """The file id and the key, without the marks that a text leaves behind a link."""
+    match = re.search(r"/f/([A-Za-z0-9_-]{22})/?#([A-Za-z0-9_-]{80}|[A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])(.*)$", link, re.S)
+    if not match or any(c != ">" and unicodedata.category(c) not in ("Po", "Pe", "Pi", "Pf") for c in match[3]):
+        raise FormatError("the link has no whole key")
+    return match[1], base64.urlsafe_b64decode(match[2] + "==")
 
 
 def hkdf(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:

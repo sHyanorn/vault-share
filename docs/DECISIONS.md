@@ -410,3 +410,9 @@
 - S3: the question is a GET of the first byte. A HEAD answers 404 for a missing object and a missing bucket alike, and the second must not read as a file that is gone. The first answer to a read, and the answer to a delete, get 10 seconds in all, the SDK's retries included, where three tries of a minute each outlasted the response; the 10 seconds leave a sleeping disk time to spin up. An upload keeps a minute for each write and for the answer (D025), since its bytes cannot be sent twice
 - The disk store looks the name up in its directory, which costs a few microseconds
 - Trade-off: one more request to S3 for each share and each download. A store that goes away between the question and the transfer leaves a counted download, whose token goes on for 3 hours and 5 minutes
+
+## D055 Marks after a link
+- Date: 2026-12-23
+- Decision: a reader of a link drops what the text around it left on its end: characters of the Unicode categories Po, Pe, Pi and Pf, which are punctuation, closing brackets and quotation marks, and `>`. The key before them must still be 22 or 80 characters of base64url, and anything else after it makes the link unusable as before. The web client reads share, delete and invitation links this way, and the second implementation reads share links so
+- Rationale: programs that make links clickable often take a full stop or a bracket into them, and the page called such a link incomplete though its key was whole. No key can hold these marks, and its fixed length leaves no doubt where it ends
+- Hyphen and underscore are part of base64url, so one of them after the key is still an error, as is a missing or changed character
