@@ -21,14 +21,14 @@ With a clone, `git pull && docker compose up --build -d`. Files, links, accounts
 
 ### Security
 
-- **F76.** Under Compose the restore installed sqlite from Alpine's servers to expire the links. Where that failed, the next line started vaultd all the same, and a one-download link that had been used could be downloaded again, with nothing in the log. The commands now stop at the first step that fails and leave vaultd down. If you restored a backup under v1.1.0 and that step failed, docs/security/FINDINGS.md says how to end the links (52eeed8).
+- **F76.** Under Compose the restore installed sqlite from Alpine's servers to expire the links. Where that failed, the next line started vaultd all the same, and a one-download link that had been used could be downloaded again, with nothing in the log. The commands now stop at the first step that fails and leave vaultd down. If you restored a backup under v1.1.0 and that step failed, docs/security/FINDINGS.md says how to end the links (4fadccf).
 
 ### Operators
 
-- `vaultd expire-links` ends every link in a restored database and every download already granted, and says how many links that were. It needs no network and no second image, takes backups of earlier versions, and refuses those of later ones and a database that a vaultd runs on. `-h` after a command prints the commands. The restore in docs/OPERATIONS.md uses it, is the same on a new host and starts Caddy there too (52eeed8; D050).
+- `vaultd expire-links` ends every link in a restored database and every download already granted, and says how many links that were. It needs no network and no second image, takes backups of earlier versions, and refuses those of later ones and a database that a vaultd runs on. `-h` after a command prints the commands. The restore in docs/OPERATIONS.md uses it, is the same on a new host and starts Caddy there too (4fadccf; D050).
 - The restore for Compose checks that the image has `expire-links` and that the backup is whole and holds `vault.db` before it empties the data directory. It used to empty it first, so a missing or cut backup cost the data that was there (D050).
-- A request for a host other than the server's name, such as its address, gets an empty 421 from Caddy on both ports. It got an empty 200 over HTTPS, also while vaultd was down, and over HTTP a redirect there (6ff0a85; D033).
-- The README puts a server up from the published images, with no clone and no build. docs/OPERATIONS.md has the way from a clone to the images, which keeps the data only in the same directory, and says how to keep a Caddyfile of your own beside them (b4afdc4).
+- A request for a host other than the server's name, such as its address, gets an empty 421 from Caddy on both ports. It got an empty 200 over HTTPS, also while vaultd was down, and over HTTP a redirect there (1044a04; D033).
+- The README puts a server up from the published images, with no clone and no build. docs/OPERATIONS.md has the way from a clone to the images, which keeps the data only in the same directory, and says how to keep a Caddyfile of your own beside them (4c7836e).
 
 ### Client manifest
 
