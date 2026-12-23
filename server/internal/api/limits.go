@@ -31,8 +31,8 @@ type Limits struct {
 
 // DefaultLimits suit a small public instance. The storage budget lets one
 // client reserve 4 GiB a day, so filling the default 20 GiB quota takes
-// several clients rather than one; an invited account is a client of its own
-// there (D053). A client may open five accounts an hour,
+// several clients rather than one; where the operator lets every sender in,
+// each account has it for itself (D053). A client may open five accounts an hour,
 // and an invitation has the same budget of its own (D049); the sign-in
 // budget covers the salt lookup, the sign-in and the account changes that
 // ask for the password again.

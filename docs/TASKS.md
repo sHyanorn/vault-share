@@ -89,7 +89,7 @@
 - [x] An error for hosts that are no site, so probes by address fail (D033)
 - [x] Temporary files of SQLite kept in memory, with hundreds of shares in the restore checks (F77, D051)
 - [x] Commands that look up and end one link (D052)
-- [x] An upload budget for each invited account (D053)
+- [x] An upload budget for each account where sign-ups are closed (D053)
 - [x] The storage asked before a download is counted, frozen and stopped in CI (D054)
 - [x] Marks after a link's key ignored (D055)
 - [x] The API's requests in SPEC.md, with a client written from it in CI

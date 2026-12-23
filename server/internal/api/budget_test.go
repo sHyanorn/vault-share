@@ -209,30 +209,25 @@ func TestRepeatedUploadIsCharged(t *testing.T) {
 	}
 }
 
-// Colleagues who were invited each have a budget of their own, wherever they
-// upload from. An account that anybody could open brings none, nor does an
-// invited one where uploads need no account (D053).
-func TestAnInvitedAccountHasABudgetOfItsOwn(t *testing.T) {
+// Where the operator lets every sender in, colleagues each have a budget of
+// their own, wherever they upload from. Where anybody can open an account, or
+// uploads need none, all behind one address share one (D053).
+func TestAnAccountHasABudgetOfItsOwn(t *testing.T) {
 	const size = maxTestFileBytes
-	for _, accountsOnly := range []bool{true, false} {
+	for _, tc := range []struct{ accountsOnly, closed bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
 		e := newEnvWith(t, func(o *Options) {
 			o.TrustedProxies = loopbackProxies
-			o.AccountUploads = accountsOnly
+			o.AccountUploads, o.SignupClosed = tc.accountsOnly, tc.closed
 			limits := *o.Limits
 			// One file and what its record costs three times.
 			limits.Storage = Budget{PerMinute: 0.001, Burst: int(size + 3*overhead)}
 			o.Limits = &limits
 		})
-		join := func(name string, invited bool) *browser {
+		join := func(name string) *browser {
 			t.Helper()
-			e.advance(time.Second)
 			b := e.browser()
 			b.addr = "192.0.2.1"
-			token := ""
-			if invited {
-				token = e.invite(time.Hour)
-			}
-			if status, code := b.signupWith(newCreds(name), token); status != http.StatusCreated {
+			if status, code := b.signupWith(newCreds(name), e.invite(time.Hour)); status != http.StatusCreated {
 				t.Fatalf("sign-up: %d %s", status, code)
 			}
 			return b
@@ -241,36 +236,36 @@ func TestAnInvitedAccountHasABudgetOfItsOwn(t *testing.T) {
 			t.Helper()
 			status, body := b.send(http.MethodPost, "/api/v1/files", validCreate(size), &made)
 			if code := errorCode(body); want == "" && status != http.StatusCreated || want != "" && (status != http.StatusTooManyRequests || code != want) {
-				t.Errorf("uploads for accounts only: %v, %s: %d %s, want %q", accountsOnly, who, status, code, want)
+				t.Errorf("%+v, %s: %d %s, want %q", tc, who, status, code, want)
 			}
 			return made
 		}
-		alice, bob := join("alice", true), join("bob", true)
-		carol, dave := join("carol", false), join("dave", false)
+		alice, bob := join("alice"), join("bob")
 		file := create("alice", alice, "")
-		if !accountsOnly {
-			create("bob, on alice's address", bob, "rate_limited")
-			// Their address paid, also for a file that alice keeps.
-			if status, body := alice.keep(share{id: file.ID}, file.OwnerToken, randomBytes(100)); status != http.StatusNoContent {
-				t.Fatalf("keep: %d %s", status, body)
-			}
+		// What never arrived goes back to who paid.
+		remove := func() {
+			t.Helper()
 			alice.headers = map[string]string{"Authorization": "Bearer " + file.OwnerToken}
 			if status, body := alice.send(http.MethodDelete, "/api/v1/files/"+file.ID, nil, nil); status != http.StatusNoContent {
 				t.Fatalf("delete: %d %s", status, body)
 			}
-			create("bob after alice's file is deleted", bob, "")
+			alice.headers = nil
+		}
+		if tc.accountsOnly && tc.closed {
+			create("alice again", alice, "account_budget")
+			create("bob, on alice's address", bob, "")
+			alice.addr = "192.0.2.2"
+			create("alice from another address", alice, "account_budget")
+			remove()
+			create("alice after her file is deleted", alice, "")
 			continue
 		}
-		create("alice again", alice, "account_budget")
-		create("bob, on alice's address", bob, "")
-		create("carol, who was not invited", carol, "")
-		create("dave, who was not either", dave, "rate_limited")
-		alice.addr = "192.0.2.2"
-		create("alice from another address", alice, "account_budget")
-		// What never arrived goes back to who paid, whoever's address deletes.
-		if status := e.remove(file.ID, file.OwnerToken); status != http.StatusNoContent {
-			t.Fatalf("delete: %d", status)
+		create("bob, on alice's address", bob, "rate_limited")
+		// The address paid, also for a file that alice keeps.
+		if status, body := alice.keep(share{id: file.ID}, file.OwnerToken, randomBytes(100)); status != http.StatusNoContent {
+			t.Fatalf("keep: %d %s", status, body)
 		}
-		create("alice after her file is deleted", alice, "")
+		remove()
+		create("bob after alice's file is deleted", bob, "")
 	}
 }

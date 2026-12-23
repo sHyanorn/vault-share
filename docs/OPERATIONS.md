@@ -159,7 +159,9 @@ Sharing needs no account, so closing sign-ups alone stops no upload. A recipient
 |---|---|---|
 | `open` (default) | `open` (default) or `closed` | Everyone who can open the page |
 | `accounts` | `open` | Everyone who signs up |
-| `accounts` | `closed` | The accounts you invite |
+| `accounts` | `closed` | The accounts you invite, and those made before you closed sign-ups |
+
+After setting `VAULT_SIGNUP=closed` on a server where sign-ups were open, look at `vaultd accounts` and remove whom you do not know: such an account goes on uploading, with a budget of its own.
 
 Three commands decide who has an account. They work beside the running server:
 
@@ -175,7 +177,7 @@ With the server stopped, put `docker compose run --rm vaultd` in place of `docke
 - **Accounts.** The last sign-in, or the sign-up if there was none since, comes from the audit log, which goes back 30 days, or less once it holds 1,000,000 entries.
 - **Remove.** It asks nothing. The account's sessions end at once, none of its links opens any more, and cleanup deletes its files within a minute. Three things take longer. A file with a download that was granted and never confirmed stays on the disk for up to 3 hours and 5 minutes after the grant, and until then whoever holds that download's token fetches the ciphertext as often as they like. An upload that is running goes on to its end, at most 3 hours, and is then refused and deleted. A file whose content never arrived holds its part of the quota for up to an hour after its create. With `VAULT_UPLOADS=open` the server knows only the files in the account's My files: one that could not be saved there, or that a changed client left out, stays until it expires.
 - **Limits.** An address can sign up five times an hour, refused attempts included. Each invitation has these five for itself, so colleagues behind one address do not wait for each other.
-- **What each may upload.** With `VAULT_UPLOADS=accounts`, 4 GiB a day, or one file of the largest size, for each account made with an invitation, from whatever address. Everybody else shares that much with their address: with `VAULT_UPLOADS=open` all senders, otherwise the accounts made while sign-ups were open. One of those gets a budget of its own only as a new account, made with an invitation.
+- **What each may upload.** With `VAULT_UPLOADS=accounts` and `VAULT_SIGNUP=closed`, each account may upload 4 GiB a day, or one file of the largest size, from whatever address. With any other setting everybody behind one address shares that much.
 - **Wrong passwords.** Five wrong sign-ins from one address lock a name for that address for 15 minutes, and 20 from anywhere lock it for every browser that has not signed in to it before; the page says "Too many attempts", and only the time or a restart of vaultd ends it.
 
 ## A report about a link

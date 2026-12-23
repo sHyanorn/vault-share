@@ -70,8 +70,8 @@ type files struct {
 	challenges *challenger
 	locks      *lockouts
 	storage    *limiterSet
-	// accountUploads tells that every create has an account.
-	accountUploads bool
+	// accountBudgets gives each account a storage budget of its own (D053).
+	accountBudgets bool
 	maxFileBytes   int64
 	quota          int64
 	now            func() time.Time
@@ -191,19 +191,12 @@ func (h *files) create(w http.ResponseWriter, r *http.Request) {
 const accountBudget = "account|"
 
 // budgetOf is the key of the storage budget that pays for a file of the
-// account userID, or of none. An account that the operator let in has its
-// own: an invitation makes one account, so nobody else gains a second
-// budget. Everybody else shares the one of their address, since a stranger
-// can open accounts there at will (D053).
+// account userID, or of none: the account's own where only accounts upload
+// and only the operator lets new ones in, and else the one of the address,
+// since a stranger could open accounts at will (D053).
 func (h *files) budgetOf(ctx context.Context, userID int64) string {
-	if h.accountUploads && userID != 0 {
-		invited, err := h.store.Invited(ctx, userID)
-		if err != nil {
-			h.log.Error("look for the account's invitation", "err", err)
-		}
-		if invited {
-			return accountBudget + strconv.FormatInt(userID, 10)
-		}
+	if h.accountBudgets && userID != 0 {
+		return accountBudget + strconv.FormatInt(userID, 10)
 	}
 	return bucketFrom(ctx)
 }

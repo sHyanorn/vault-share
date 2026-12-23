@@ -108,7 +108,7 @@ func newRouter(opts Options, hashing argonParams) (http.Handler, error) {
 		challenges:     newChallenger(),
 		locks:          newLockouts(lockoutFailures, now),
 		storage:        newLimiterSet(limits.Storage, now),
-		accountUploads: opts.AccountUploads,
+		accountBudgets: opts.AccountUploads && opts.SignupClosed,
 		maxFileBytes:   opts.MaxFileBytes,
 		quota:          opts.MaxTotalBytes,
 		now:            now,
