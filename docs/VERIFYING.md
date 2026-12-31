@@ -4,7 +4,7 @@ The browser runs the JavaScript the server sends, so a server in someone else's 
 
 ## Rebuild a release
 
-The client builds to the same bytes in the Dockerfile's Node image, on Linux x64 and arm64 and on macOS arm64, all with Node 22.23.5; CI compares the four builds on every push. To rebuild a release with Node 22.23.5 and list its files, in any directory:
+The client builds to the same bytes in the Dockerfile's Node image, on Linux x64 and arm64 and on macOS arm64, all with one version of Node; CI compares the four builds on every push. Rebuild a release with the Node it was built with, which its Dockerfile names: 22.23.4 for v1.0.0 and v1.0.1, 22.23.5 for v1.1.0 to v1.3.0, and 22.24.0 from the first release after v1.3.0. With that Node, to rebuild a release and list its files, in any directory:
 
 ```bash
 tag=v1.0.1    # the release to check
